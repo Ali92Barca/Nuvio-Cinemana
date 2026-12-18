@@ -17,6 +17,7 @@ import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepositor
 import com.nuvio.app.features.player.PlayerSettingsStorage
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsRepository
 import com.nuvio.app.core.ui.CardDepthStyleRepository
 import com.nuvio.app.core.ui.CardDepthStyleStorage
 import com.nuvio.app.core.ui.PosterCardStyleRepository
@@ -52,6 +53,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -178,6 +180,24 @@ object ProfileSettingsSync {
         }
     }
 
+    fun exportBackupJson(): String {
+        ensureRepositoriesLoaded()
+        return json.encodeToString(MobileProfileSettingsBlob.serializer(), exportSettingsBlob())
+    }
+
+    fun importBackupJson(payload: String): Result<Unit> =
+        runCatching {
+            val blob = json.decodeFromString<MobileProfileSettingsBlob>(payload.trim())
+            ensureRepositoriesLoaded()
+            isApplyingRemoteBlob = true
+            try {
+                applyRemoteBlob(blob)
+                skipNextPushSignature = currentObservedStateSignature()
+            } finally {
+                isApplyingRemoteBlob = false
+            }
+        }
+
     @OptIn(FlowPreview::class)
     private fun observeLocalChangesAndPush() {
         val signatureFlows = listOf(
@@ -202,6 +222,7 @@ object ProfileSettingsSync {
             TrackingSettingsRepository.uiState.map { "trakt_settings" },
             TraktCommentsSettings.enabled.map { "trakt_comments" },
             EpisodeReleaseNotificationsRepository.uiState.map { "episode_release_alerts" },
+            NuvioEnhancedSettingsRepository.uiState.map { "nuvio_enhanced" },
         )
 
         observeJob = scope.launch {
@@ -271,6 +292,7 @@ object ProfileSettingsSync {
                 notificationsSettings = NotificationsSettingsPayload(
                     episodeReleaseAlertsEnabled = EpisodeReleaseNotificationsRepository.uiState.value.isEnabled,
                 ),
+                nuvioEnhancedSettingsPayload = NuvioEnhancedSettingsRepository.exportPayload(),
             ),
         )
     }
@@ -353,6 +375,10 @@ object ProfileSettingsSync {
         TraktCommentsSettings.onProfileChanged()
 
         EpisodeReleaseNotificationsRepository.applyFromSyncEnabled(blob.features.notificationsSettings.episodeReleaseAlertsEnabled)
+
+        blob.features.nuvioEnhancedSettingsPayload
+            .takeIf { it.isNotBlank() }
+            ?.let(NuvioEnhancedSettingsRepository::replacePayload)
     }
 
     private fun ensureRepositoriesLoaded() {
@@ -371,6 +397,7 @@ object ProfileSettingsSync {
         TrackingSettingsRepository.ensureLoaded()
         TraktCommentsSettings.ensureLoaded()
         EpisodeReleaseNotificationsRepository.ensureLoaded()
+        NuvioEnhancedSettingsRepository.ensureLoaded()
     }
 
     private fun buildSignature(blob: MobileProfileSettingsBlob): String =
@@ -404,6 +431,7 @@ private data class MobileProfileSettingsFeatures(
     @SerialName("trakt_settings_payload") val traktSettingsPayload: String = "",
     @SerialName("trakt_comments_settings") val traktCommentsSettings: JsonObject = JsonObject(emptyMap()),
     @SerialName("notifications_settings") val notificationsSettings: NotificationsSettingsPayload = NotificationsSettingsPayload(),
+    @SerialName("nuvio_enhanced_settings_payload") val nuvioEnhancedSettingsPayload: String = "",
 )
 
 @Serializable

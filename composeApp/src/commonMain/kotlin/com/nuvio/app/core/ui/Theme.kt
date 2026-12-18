@@ -209,7 +209,7 @@ fun NuvioTheme(
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalDensity provides Density(
-            density = density.density,
+            density = density.density * rememberAppUiScale().factor,
             fontScale = 1f,
         ),
         LocalNuvioThemeTokens provides tokens,

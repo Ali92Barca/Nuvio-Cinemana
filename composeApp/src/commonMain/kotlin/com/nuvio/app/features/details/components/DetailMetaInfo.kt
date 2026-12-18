@@ -80,13 +80,57 @@ fun DetailMetaInfo(
     showOverallRatings: Boolean = true,
     isMdbListActive: Boolean = false,
     ratingOrder: List<String> = emptyList(),
+    showNuvioRead: Boolean = false,
+    descriptionOnlyOverview: Boolean = false,
 ) {
+    if (descriptionOnlyOverview) {
+        if (!meta.description.isNullOrBlank()) {
+            ExpandableDescription(
+                text = meta.description,
+                collapsedMaxLines = 3,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                modifier = modifier.fillMaxWidth(),
+            )
+        }
+        return
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(),
+            .animateContentSize()
+            .then(
+                if (showNuvioRead) {
+                    Modifier
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            RoundedCornerShape(20.dp),
+                        )
+                        .border(
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            RoundedCornerShape(20.dp),
+                        )
+                        .padding(16.dp)
+                } else {
+                    Modifier
+                },
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (showNuvioRead) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(Res.string.details_premium_overview_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = stringResource(Res.string.details_premium_overview_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         val releaseLine = formatMetaReleaseLineForDetails(meta)
         val runtimeText = formatRuntimeForDisplay(meta.runtime)
         val ageBadge = meta.ageRating?.trim()?.takeIf { it.isNotBlank() }

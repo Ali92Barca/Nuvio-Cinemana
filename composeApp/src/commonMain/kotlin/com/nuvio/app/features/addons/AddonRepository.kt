@@ -145,7 +145,7 @@ object AddonRepository {
 
             val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
             _uiState.value = AddonsUiState(
-                addons = urls.map { url ->
+                addons = dedupeManifestUrls(urls).map { url ->
                     val row = rowsByUrl[url]
                     existingByUrl[url].toPendingAddon(
                         manifestUrl = url,
@@ -155,7 +155,7 @@ object AddonRepository {
                 },
             )
             persist()
-            urls.forEach { url ->
+            dedupeManifestUrls(urls).forEach { url ->
                 val existing = existingByUrl[url]
                 val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == url }
                 if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
@@ -523,7 +523,7 @@ private fun ManagedAddon?.toPendingAddon(
     }
 
 private fun dedupeManifestUrls(urls: List<String>): List<String> =
-    urls.map(::ensureManifestSuffix).distinct()
+    (urls + AddonStorage.bundledAddonUrls()).map(::ensureManifestSuffix).distinct()
 
 private fun ensureManifestSuffix(url: String): String {
     val path = url.substringBefore("?").trimEnd('/')

@@ -48,6 +48,7 @@ import nuvio.composeapp.generated.resources.downloads_speed
 import nuvio.composeapp.generated.resources.downloads_status_downloading
 import nuvio.composeapp.generated.resources.downloads_status_failed
 import nuvio.composeapp.generated.resources.downloads_status_paused
+import nuvio.composeapp.generated.resources.downloads_status_waiting
 import nuvio.composeapp.generated.resources.downloads_torrent_waiting
 import nuvio.composeapp.generated.resources.episodes_cd_watched
 import nuvio.composeapp.generated.resources.home_continue_watching_watched
@@ -122,6 +123,9 @@ internal fun DownloadedMovieRow(
         onClick = onPlay,
         onLongClick = onOpenActions,
         footer = {
+            item.errorMessage?.let {
+                StatusText(text = it, color = MaterialTheme.nuvio.colors.danger)
+            }
             watchStatusText(watchStatus)?.let { StatusText(text = it) }
         },
         trailing = {
@@ -188,6 +192,11 @@ internal fun DownloadedEpisodeRow(
         ).joinToString(DownloadTextSeparator),
         onClick = onPlay,
         onLongClick = onOpenActions,
+        footer = {
+            item.errorMessage?.let {
+                StatusText(text = it, color = MaterialTheme.nuvio.colors.danger)
+            }
+        },
         trailing = {
             MoreActionsButton(onClick = onOpenActions)
         },
@@ -353,6 +362,9 @@ private fun activeStatusText(item: DownloadItem, speedBytesPerSecond: Long?): St
     }
     if (item.status == DownloadStatus.Paused) {
         return stringResource(Res.string.downloads_status_paused, transferred)
+    }
+    if (item.status == DownloadStatus.Waiting) {
+        return stringResource(Res.string.downloads_status_waiting)
     }
     val percent = "${(item.progressFraction * 100f).toInt()}%"
     val speed = speedBytesPerSecond?.takeIf { it > 0L }

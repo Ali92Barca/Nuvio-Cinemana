@@ -43,12 +43,16 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAddCheckCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.rounded.AutoAwesome
 
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.nuvio.app.core.media.isEpisodicType
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -107,7 +111,18 @@ import com.nuvio.app.core.ui.rememberArtworkBackdrop
 import com.nuvio.app.core.ui.rememberHeroStretchState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import com.nuvio.app.features.ai.AiAssistantSettingsRepository
+import com.nuvio.app.features.anime.AnimeTrackingEditorSheet
+import com.nuvio.app.features.settings.CinematicHeaderContentMode
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsRepository
+import com.nuvio.app.features.streams.StreamsRepository
+import com.nuvio.app.features.anime.AniListTrackingRepository
+import com.nuvio.app.features.anime.MyAnimeListTrackingRepository
+import com.nuvio.app.features.details.components.AiAssistantSheet
+import com.nuvio.app.features.details.components.CinematicDetailHeader
 import com.nuvio.app.features.details.components.DetailActions
+import com.nuvio.app.features.details.components.DetailSecondaryAction
+import com.nuvio.app.features.details.components.readableDetailContentColor
 import com.nuvio.app.features.details.components.CommentDetailSheet
 import com.nuvio.app.features.details.components.DetailAdditionalInfoSection
 import com.nuvio.app.features.details.components.DetailCastSection
@@ -122,6 +137,7 @@ import com.nuvio.app.features.details.components.DetailSeriesContent
 import com.nuvio.app.features.details.components.DetailSeriesListEpisode
 import com.nuvio.app.features.details.components.DetailSeriesListHeader
 import com.nuvio.app.features.details.components.DetailTrailersSection
+import com.nuvio.app.features.details.components.EpisodeDownloadFlowSheet
 import com.nuvio.app.features.details.components.EpisodeWatchedActionSheet
 import com.nuvio.app.features.details.components.RatingSheet
 import com.nuvio.app.features.details.components.formatRating
@@ -150,6 +166,7 @@ import com.nuvio.app.features.shuffle.shufflePrimaryAction
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.rememberPlaybackAvailability
 import com.nuvio.app.features.streams.StreamAutoPlayPolicy
+import com.nuvio.app.features.tmdb.TmdbMetadataService
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.trakt.TraktAuthRepository
@@ -157,6 +174,8 @@ import com.nuvio.app.features.trakt.TraktCommentReview
 import com.nuvio.app.features.trakt.TraktCommentsRepository
 import com.nuvio.app.features.trakt.TraktCommentsSettings
 import com.nuvio.app.features.trakt.TraktConnectionMode
+import com.nuvio.app.features.simkl.SimklAuthRepository
+import com.nuvio.app.features.simkl.SimklConnectionMode
 import com.nuvio.app.features.simkl.SimklSyncRepository
 import com.nuvio.app.features.simkl.rewatchedCatalogueEpisodesOf
 import com.nuvio.app.features.tracking.TrackingLibraryTab
@@ -181,6 +200,8 @@ import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watching.application.WatchingActions
 import com.nuvio.app.features.watching.application.WatchingState
+import com.nuvio.app.features.watching.domain.playLabel
+import com.nuvio.app.features.watching.domain.resumeLabel
 import com.nuvio.app.features.watching.domain.watchAgainLabel
 import com.kmpalette.rememberDominantColorState
 import com.kmpalette.extensions.painter.rememberPainterDominantColorState
@@ -194,6 +215,16 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 private val watchedMarkerDiagnosticLog = Logger.withTag("WatchedMarkerDiag")
+
+private data class EpisodeDownloadRequest(
+    val initialEpisodes: List<MetaVideo>,
+    val showStartPrompt: Boolean,
+)
+
+private data class AnimeTrackingEditorRequest(
+    val season: Int? = null,
+    val episode: Int? = null,
+)
 
 @Composable
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -275,6 +306,7 @@ fun MetaDetailsScreen(
     var episodeToRate by remember(type, id) { mutableStateOf<MetaVideo?>(null) }
     val episodeOverlayHazeState = rememberHazeState()
     var selectedSeasonForActions by remember(type, id) { mutableStateOf<Int?>(null) }
+    var episodeDownloadRequest by remember(type, id) { mutableStateOf<EpisodeDownloadRequest?>(null) }
     val commentsEnabled by remember {
         TraktCommentsSettings.ensureLoaded()
         TraktCommentsSettings.enabled
@@ -298,6 +330,31 @@ fun MetaDetailsScreen(
     val trackingListsUpdateFailedMessage = stringResource(Res.string.tracking_lists_update_failed)
     var episodeImdbRatings by remember(type, id) { mutableStateOf<Map<Pair<Int, Int>, Double>>(emptyMap()) }
     var deferredMetaWorkAllowed by remember(type, id) { mutableStateOf(false) }
+    var animeTrackingEditorRequest by remember(type, id) {
+        mutableStateOf<AnimeTrackingEditorRequest?>(null)
+    }
+    val aniListConnected by remember {
+        AniListTrackingRepository.ensureLoaded()
+        AniListTrackingRepository.isAuthenticated
+    }.collectAsStateWithLifecycle()
+    val malConnected by remember {
+        MyAnimeListTrackingRepository.ensureLoaded()
+        MyAnimeListTrackingRepository.isAuthenticated
+    }.collectAsStateWithLifecycle()
+    val simklAuthUiState by remember {
+        SimklAuthRepository.ensureLoaded()
+        SimklAuthRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val supportsAnimeTracking =
+        aniListConnected || malConnected || simklAuthUiState.mode == SimklConnectionMode.CONNECTED
+    val aiAssistantSettings by remember {
+        AiAssistantSettingsRepository.ensureLoaded()
+        AiAssistantSettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    var showAiAssistant by remember(type, id) { mutableStateOf(false) }
+    val supportsAiAssistant = displayedMeta?.type
+        ?.lowercase()
+        ?.let { it in setOf("movie", "film", "series", "show", "tv", "tvshow") } == true
 
     LaunchedEffect(
         displayedMeta?.id,
@@ -591,6 +648,14 @@ fun MetaDetailsScreen(
                         Unit
                     }
                 }
+                val routeRevision by com.nuvio.app.features.watchprogress.VerifiedSeriesRoutes.revision.collectAsStateWithLifecycle()
+                val sharedEpisodeWatchedKeys = remember(meta, watchedUiState.watchedKeys, routeRevision) {
+                    val keys = watchedUiState.watchedKeys
+                    if (meta.type !in setOf("series", "tv")) keys else keys + meta.videos.mapNotNull { video ->
+                        if (!WatchingState.isEpisodeWatched(keys, meta.type, meta.id, video)) null else
+                            com.nuvio.app.features.watched.watchedItemKey(meta.type, meta.id, video.season, video.episode)
+                    }
+                }
                 LaunchedEffect(meta.id, meta.type, watchProgressUiState.hasLoadedRemoteProgress) {
                     if (meta.type.isEpisodicType()) {
                         WatchProgressRepository.refreshEpisodeProgress(meta.id)
@@ -692,6 +757,163 @@ fun MetaDetailsScreen(
                     seriesActionVideo?.id?.takeIf { it.isNotBlank() } ?: action.videoId
                 }
                 val hasEpisodes = meta.videos.any { it.season != null || it.episode != null }
+                val nuvioEnhancedSettings by remember {
+                    NuvioEnhancedSettingsRepository.ensureLoaded()
+                    NuvioEnhancedSettingsRepository.uiState
+                }.collectAsStateWithLifecycle()
+                LaunchedEffect(
+                    nuvioEnhancedSettings.backgroundStreamPrefetchEnabled,
+                    meta.id,
+                    meta.type,
+                    seriesStreamVideoId,
+                    seriesAction?.seasonNumber,
+                    seriesAction?.episodeNumber,
+                ) {
+                    if (!nuvioEnhancedSettings.backgroundStreamPrefetchEnabled) return@LaunchedEffect
+                    val hasEpisodesForPrefetch = meta.type == "series" || hasEpisodes
+                    val targetVideoId = if (hasEpisodesForPrefetch && seriesAction != null) {
+                        seriesStreamVideoId ?: seriesAction.videoId
+                    } else {
+                        meta.id
+                    }.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+                    StreamsRepository.prefetch(
+                        type = meta.type,
+                        videoId = targetVideoId,
+                        parentMetaId = meta.id,
+                        season = seriesAction?.seasonNumber.takeIf { hasEpisodesForPrefetch },
+                        episode = seriesAction?.episodeNumber.takeIf { hasEpisodesForPrefetch },
+                    )
+                }
+                val cinematicDetailHeaderEnabled = nuvioEnhancedSettings.cinematicDetailHeaderEnabled
+                val cinematicHeaderContentMode = nuvioEnhancedSettings.cinematicHeaderContentMode
+                // Random episode (Enhanced): official shuffle stays primary; this
+                // one-tap unwatched pick only appears when shuffle is not enabled.
+                val showRandomEpisodeButton = nuvioEnhancedSettings.enhancedHomeFeaturesEnabled &&
+                    !shuffleSettings.enabled &&
+                    meta.isSeriesLikeForEpisodeRatings()
+                val randomEpisodeLabel = stringResource(Res.string.action_random_episode)
+                var randomEpisodeHistory by remember(meta.id, todayIsoDate) {
+                    mutableStateOf<List<String>>(emptyList())
+                }
+                fun MetaVideo.randomEpisodePlaybackId(): String = buildPlaybackVideoId(
+                    parentMetaId = meta.id,
+                    seasonNumber = season,
+                    episodeNumber = episode,
+                    fallbackVideoId = id,
+                )
+                val unwatchedRandomPool = if (showRandomEpisodeButton) {
+                    meta.releasedPlayableEpisodes(todayIsoDate)
+                        .filter { video ->
+                            normalizeSeasonNumber(video.season) > 0 && (video.episode ?: 0) > 0 &&
+                                !isEpisodeWatchedForActions(meta, video, watchedUiState.watchedKeys, progressByVideoId)
+                        }
+                        .distinctBy { it.season to it.episode }
+                        .distinctBy { it.randomEpisodePlaybackId() }
+                } else {
+                    emptyList()
+                }
+                fun pickRandomEpisode(): MetaVideo? {
+                    if (unwatchedRandomPool.isEmpty()) return null
+                    val currentPlaybackId = seriesActionVideo?.randomEpisodePlaybackId()
+                    val basePool = unwatchedRandomPool.filterNot { episode ->
+                        currentPlaybackId != null && episode.randomEpisodePlaybackId() == currentPlaybackId
+                    }
+                    val nonRepeatingPool = basePool.filterNot { episode ->
+                        basePool.size > 1 && episode.randomEpisodePlaybackId() in randomEpisodeHistory
+                    }
+                    val candidates = when {
+                        nonRepeatingPool.isNotEmpty() -> nonRepeatingPool
+                        basePool.isNotEmpty() -> basePool.filterNot {
+                            it.randomEpisodePlaybackId() == randomEpisodeHistory.lastOrNull()
+                        }.ifEmpty { basePool }
+                        else -> unwatchedRandomPool
+                    }
+                    val selected = candidates.random()
+                    randomEpisodeHistory = (randomEpisodeHistory + selected.randomEpisodePlaybackId()).takeLast(8)
+                    return selected
+                }
+                fun playRandomEpisode(handler: ((String, String, String, String, String, String?, String?, String?, Int?, Int?, String?, String?, String?, Long?) -> Unit)?) {
+                    pickRandomEpisode()?.let { video ->
+                        val streamVideoId = video.id.takeIf { it.isNotBlank() } ?: video.randomEpisodePlaybackId()
+                        val savedProgress = progressByVideoId[streamVideoId]?.takeUnless { it.isCompleted }
+                        handler?.invoke(
+                            meta.type, streamVideoId, meta.id, meta.type, meta.name, meta.logo,
+                            meta.poster, meta.background, video.season, video.episode, video.title,
+                            video.thumbnail, video.overview, savedProgress?.lastPositionMs,
+                        )
+                    }
+                }
+                val randomEpisodeAction = if (
+                    unwatchedRandomPool.isNotEmpty() && (onPlay != null || onPlayManually != null)
+                ) {
+                    DetailSecondaryAction(
+                        label = randomEpisodeLabel,
+                        icon = Icons.Default.Shuffle,
+                        onClick = { playRandomEpisode(onPlay ?: onPlayManually) },
+                        onLongClick = { playRandomEpisode(onPlayManually ?: onPlay) },
+                    )
+                } else {
+                    null
+                }
+                var cinematicProductionCompanies by remember(meta.id) {
+                    mutableStateOf(emptyList<MetaCompany>())
+                }
+                var cinematicNetworks by remember(meta.id) {
+                    mutableStateOf(emptyList<MetaCompany>())
+                }
+                LaunchedEffect(
+                    cinematicDetailHeaderEnabled,
+                    cinematicHeaderContentMode,
+                    deferredMetaWorkAllowed,
+                    meta.id,
+                    meta.productionCompanies,
+                    meta.networks,
+                ) {
+                    cinematicProductionCompanies = emptyList()
+                    cinematicNetworks = emptyList()
+                    if (
+                        !cinematicDetailHeaderEnabled ||
+                        cinematicHeaderContentMode != CinematicHeaderContentMode.Productions ||
+                        !deferredMetaWorkAllowed ||
+                        (meta.productionCompanies.isNotEmpty() && meta.networks.isNotEmpty())
+                    ) {
+                        return@LaunchedEffect
+                    }
+                    TmdbMetadataService.fetchCompanyBranding(meta = meta, fallbackItemId = id)?.let { branding ->
+                        cinematicProductionCompanies = branding.productionCompanies
+                        cinematicNetworks = branding.networks
+                    }
+                }
+                var cinematicWatchProviders by remember(meta.id) {
+                    mutableStateOf<com.nuvio.app.features.tmdb.TmdbWatchProviderAvailability?>(null)
+                }
+                LaunchedEffect(
+                    cinematicDetailHeaderEnabled,
+                    cinematicHeaderContentMode,
+                    deferredMetaWorkAllowed,
+                    meta.id,
+                    tmdbSettingsUiState.enabled,
+                    tmdbSettingsUiState.apiKey,
+                    tmdbSettingsUiState.language,
+                ) {
+                    cinematicWatchProviders = null
+                    if (
+                        !cinematicDetailHeaderEnabled ||
+                        cinematicHeaderContentMode != CinematicHeaderContentMode.WhereToWatch ||
+                        !deferredMetaWorkAllowed ||
+                        !tmdbSettingsUiState.enabled ||
+                        tmdbSettingsUiState.apiKey.isBlank() && tmdbSettingsUiState.personalApiKey.isBlank()
+                    ) {
+                        return@LaunchedEffect
+                    }
+                    cinematicWatchProviders = TmdbMetadataService.fetchWatchProviders(meta = meta, fallbackItemId = id)
+                }
+                val cinematicHeaderMeta = remember(meta, cinematicProductionCompanies, cinematicNetworks) {
+                    meta.copy(
+                        productionCompanies = meta.productionCompanies.ifEmpty { cinematicProductionCompanies },
+                        networks = meta.networks.ifEmpty { cinematicNetworks },
+                    )
+                }
                 val focusedEpisode = remember(meta.videos, episodeFocus) {
                     episodeFocus?.let { focus ->
                         val episodes = meta.videos.filter { it.season != null || it.episode != null }
@@ -705,6 +927,31 @@ fun MetaDetailsScreen(
                     }
                 }
                 val focusedSeason = focusedEpisode?.let { normalizeSeasonNumber(it.season) }
+                LaunchedEffect(
+                    nuvioEnhancedSettings.backgroundStreamPrefetchEnabled,
+                    meta.id,
+                    meta.type,
+                    focusedEpisode?.id,
+                    focusedEpisode?.season,
+                    focusedEpisode?.episode,
+                ) {
+                    val episode = focusedEpisode ?: return@LaunchedEffect
+                    if (!nuvioEnhancedSettings.backgroundStreamPrefetchEnabled) return@LaunchedEffect
+                    val targetVideoId = episode.id.takeIf { it.isNotBlank() }
+                        ?: buildPlaybackVideoId(
+                            parentMetaId = meta.id,
+                            seasonNumber = episode.season,
+                            episodeNumber = episode.episode,
+                            fallbackVideoId = episode.id,
+                        )
+                    StreamsRepository.prefetch(
+                        type = meta.type,
+                        videoId = targetVideoId,
+                        parentMetaId = meta.id,
+                        season = episode.season,
+                        episode = episode.episode,
+                    )
+                }
                 val episodeListGroupedEpisodes = remember(
                     meta.videos,
                     meta.type,
@@ -728,8 +975,10 @@ fun MetaDetailsScreen(
                 val currentEpisodeListSeason = selectedEpisodeListSeason
                     ?.takeIf { it in episodeListGroupedEpisodes }
                     ?: defaultEpisodeListSeason
-                val hasProductionSection = remember(meta) {
-                    meta.productionCompanies.isNotEmpty() || meta.networks.isNotEmpty()
+                val hasProductionSection = remember(meta, cinematicDetailHeaderEnabled, cinematicHeaderContentMode) {
+                    (meta.productionCompanies.isNotEmpty() || meta.networks.isNotEmpty()) &&
+                        !(cinematicDetailHeaderEnabled &&
+                            cinematicHeaderContentMode == CinematicHeaderContentMode.Productions)
                 }
                 val hasAdditionalInfoSection = remember(meta) {
                     meta.status != null ||
@@ -764,11 +1013,12 @@ fun MetaDetailsScreen(
                 }
                 val heroTrailerPlaybackEnabled = AppFeaturePolicy.heroTrailerPlaybackSupported &&
                     inAppTrailerPlaybackEnabled &&
-                    metaScreenSettingsUiState.heroTrailerPlayback
+                    (metaScreenSettingsUiState.heroTrailerPlayback || cinematicDetailHeaderEnabled)
                 var heroTrailerPlaybackSource by remember(meta.id, heroTrailerCandidate?.id) { mutableStateOf<TrailerPlaybackSource?>(null) }
                 var heroTrailerReady by remember(meta.id, heroTrailerCandidate?.id) { mutableStateOf(false) }
                 var heroTrailerFinished by remember(meta.id, heroTrailerCandidate?.id) { mutableStateOf(false) }
                 val heroTrailerMuted by HeroTrailerAudioState.muted.collectAsStateWithLifecycle()
+                var cinematicTrailerMuted by remember(meta.id) { mutableStateOf(true) }
                 LaunchedEffect(
                     heroTrailerPlaybackEnabled,
                     heroTrailerCandidate?.id,
@@ -834,14 +1084,58 @@ fun MetaDetailsScreen(
                         }
                     }
                 }
-                val primaryVideoId = seriesStreamVideoId ?: seriesAction?.videoId ?: meta.id
-                val shufflePoolEmpty = shuffleSettings.enabled && seriesAction == null
+                val onDownloadClick: (() -> Unit)? = when {
+                    hasEpisodes -> {
+                        {
+                            episodeDownloadRequest = EpisodeDownloadRequest(
+                                initialEpisodes = emptyList(),
+                                showStartPrompt = true,
+                            )
+                        }
+                    }
+                    meta.type == "movie" -> {
+                        {
+                            episodeDownloadRequest = EpisodeDownloadRequest(
+                                initialEpisodes = emptyList(),
+                                showStartPrompt = false,
+                            )
+                        }
+                    }
+                    else -> null
+                }
+                val focusedStreamVideoId = focusedEpisode?.let { video ->
+                    video.id.takeIf { it.isNotBlank() } ?: buildPlaybackVideoId(
+                        parentMetaId = meta.id,
+                        seasonNumber = video.season,
+                        episodeNumber = video.episode,
+                        fallbackVideoId = video.id,
+                    )
+                }
+                val focusedResumePositionMs = focusedEpisode?.let { video ->
+                    watchProgressUiState.progressForVideo(
+                        videoId = focusedStreamVideoId ?: video.id,
+                        parentMetaId = meta.id,
+                        seasonNumber = video.season,
+                        episodeNumber = video.episode,
+                    )?.takeUnless { it.isCompleted }?.lastPositionMs
+                }
+                val primarySeasonNumber = focusedEpisode?.season ?: seriesAction?.seasonNumber
+                val primaryEpisodeNumber = focusedEpisode?.episode ?: seriesAction?.episodeNumber
+                val primaryEpisodeTitle = focusedEpisode?.title ?: seriesAction?.episodeTitle
+                val primaryEpisodeThumbnail = focusedEpisode?.thumbnail ?: seriesAction?.episodeThumbnail
+                val primaryPauseDescription = focusedEpisode?.overview ?: seriesPauseDescription
+                val primaryResumePositionMs =
+                    if (focusedEpisode != null) focusedResumePositionMs else seriesAction?.resumePositionMs
+                val primaryStreamVideoId = focusedStreamVideoId ?: seriesStreamVideoId ?: seriesAction?.videoId
+                val primaryVideoId = primaryStreamVideoId ?: meta.id
+                val shufflePoolEmpty =
+                    shuffleSettings.enabled && seriesAction == null && focusedEpisode == null
                 val isPrimaryPlayEnabled = shufflePoolEmpty || playbackAvailability.canPlay(
                     type = meta.type,
                     videoId = primaryVideoId,
                     parentMetaId = meta.id,
-                    seasonNumber = seriesAction?.seasonNumber,
-                    episodeNumber = seriesAction?.episodeNumber,
+                    seasonNumber = primarySeasonNumber,
+                    episodeNumber = primaryEpisodeNumber,
                 )
                 val playText = stringResource(Res.string.action_play)
                 val resumeText = stringResource(Res.string.action_resume)
@@ -850,6 +1144,8 @@ fun MetaDetailsScreen(
                 val playButtonLabel = remember(
                     movieProgress,
                     seriesAction,
+                    focusedEpisode,
+                    focusedResumePositionMs,
                     meta.type,
                     hasEpisodes,
                     playText,
@@ -861,6 +1157,12 @@ fun MetaDetailsScreen(
                 ) {
                     when {
                         shufflePoolEmpty -> chooseEpisodesText
+                        focusedEpisode != null ->
+                            if (focusedResumePositionMs != null) {
+                                resumeLabel(focusedEpisode.season, focusedEpisode.episode)
+                            } else {
+                                playLabel(focusedEpisode.season, focusedEpisode.episode)
+                            }
                         (meta.type == "series" || hasEpisodes) && seriesAction != null ->
                             seriesAction.label
                         meta.type != "series" && !hasEpisodes -> movieLikePlayLabel(
@@ -876,22 +1178,23 @@ fun MetaDetailsScreen(
                 val onPrimaryPlayClick: () -> Unit = {
                     when {
                         shufflePoolEmpty -> showShuffle = true
-                        (meta.type == "series" || hasEpisodes) && seriesAction != null -> {
+                        (meta.type == "series" || hasEpisodes) &&
+                            (seriesAction != null || focusedEpisode != null) -> {
                             onPlay?.invoke(
                                 meta.type,
-                                seriesStreamVideoId ?: seriesAction.videoId,
+                                primaryStreamVideoId ?: meta.id,
                                 meta.id,
                                 meta.type,
                                 meta.name,
                                 meta.logo,
                                 meta.poster,
                                 meta.background,
-                                seriesAction.seasonNumber,
-                                seriesAction.episodeNumber,
-                                seriesAction.episodeTitle,
-                                seriesAction.episodeThumbnail,
-                                seriesPauseDescription,
-                                seriesAction.resumePositionMs,
+                                primarySeasonNumber,
+                                primaryEpisodeNumber,
+                                primaryEpisodeTitle,
+                                primaryEpisodeThumbnail,
+                                primaryPauseDescription,
+                                primaryResumePositionMs,
                             )
                         }
 
@@ -922,22 +1225,23 @@ fun MetaDetailsScreen(
                     ?.let { manualPlay ->
                         {
                             when {
-                                (meta.type == "series" || hasEpisodes) && seriesAction != null -> {
+                                (meta.type == "series" || hasEpisodes) &&
+                                    (seriesAction != null || focusedEpisode != null) -> {
                                     manualPlay(
                                         meta.type,
-                                        seriesStreamVideoId ?: seriesAction.videoId,
+                                        primaryStreamVideoId ?: meta.id,
                                         meta.id,
                                         meta.type,
                                         meta.name,
                                         meta.logo,
                                         meta.poster,
                                         meta.background,
-                                        seriesAction.seasonNumber,
-                                        seriesAction.episodeNumber,
-                                        seriesAction.episodeTitle,
-                                        seriesAction.episodeThumbnail,
-                                        seriesPauseDescription,
-                                        seriesAction.resumePositionMs,
+                                        primarySeasonNumber,
+                                        primaryEpisodeNumber,
+                                        primaryEpisodeTitle,
+                                        primaryEpisodeThumbnail,
+                                        primaryPauseDescription,
+                                        primaryResumePositionMs,
                                     )
                                 }
 
@@ -1224,6 +1528,24 @@ fun MetaDetailsScreen(
                         metaScreenSettingsUiState.items.any { it.key == key && it.enabled }
                     }
 
+                    val cinematicHeaderContainerColor = if (backgroundMode == MetaScreenBackgroundMode.Normal) {
+                        colorScheme.background
+                    } else {
+                        Color.Transparent
+                    }
+                    val cinematicHeaderTopChromeColor = if (backgroundMode == MetaScreenBackgroundMode.Normal) {
+                        Color.Black
+                    } else {
+                        Color.Transparent
+                    }
+                    val cinematicHeaderEffectiveBackgroundColor = when (backgroundMode) {
+                        MetaScreenBackgroundMode.Normal,
+                        MetaScreenBackgroundMode.Cinematic -> colorScheme.background
+                        MetaScreenBackgroundMode.DominantColor -> dominantBackdropColor
+                    }
+                    val cinematicHeaderContentColor = readableDetailContentColor(
+                        cinematicHeaderEffectiveBackgroundColor,
+                    )
                     Box(modifier = Modifier.fillMaxSize()) {
                         Box(Modifier.fillMaxSize().detailsContentReveal(metaScreenSettingsUiState.posterTransitionEnabled)) {
                             if (useTabletLayout) {
@@ -1294,11 +1616,38 @@ fun MetaDetailsScreen(
                                                             onWatchedClick = toggleWatched,
                                                             onSaveClick = toggleSaved,
                                                             onSaveLongClick = openLibraryListPicker,
+                                                            onDownloadClick = onDownloadClick,
+                                                            featuredAction = randomEpisodeAction,
                                                         )
                                                     }
                                                 } else {
                                                     null
                                                 },
+                                            )
+                                        } else if (cinematicDetailHeaderEnabled) {
+                                            CinematicDetailHeader(
+                                                meta = cinematicHeaderMeta,
+                                                isTablet = isTablet,
+                                                contentMaxWidth = contentMaxWidth,
+                                                scrollOffsetProvider = detailScrollOffsetPx,
+                                                stretchPx = { heroStretchState.stretchPx },
+                                                onHeightChanged = { heroHeightPx.intValue = it },
+                                                onBackdropLoaded = onBackdropLoaded,
+                                                onCompanyClick = onCompanyClick,
+                                                trailerSourceUrl = heroTrailerSourceUrl,
+                                                trailerSourceAudioUrl = heroTrailerSourceAudioUrl,
+                                                trailerAutoPlay = metaScreenSettingsUiState.heroTrailerPlayback,
+                                                trailerPlaybackAllowed = heroTrailerPlayWhenReady(),
+                                                trailerMuted = cinematicTrailerMuted,
+                                                containerColor = cinematicHeaderContainerColor,
+                                                effectiveBackgroundColor = cinematicHeaderEffectiveBackgroundColor,
+                                                contentColor = cinematicHeaderContentColor,
+                                                topChromeColor = cinematicHeaderTopChromeColor,
+                                                contentMode = cinematicHeaderContentMode,
+                                                watchProviderAvailability = cinematicWatchProviders,
+                                                tmdbAvailable = tmdbSettingsUiState.enabled && (tmdbSettingsUiState.apiKey.isNotBlank() || tmdbSettingsUiState.personalApiKey.isNotBlank()),
+                                                onContentModeChange = NuvioEnhancedSettingsRepository::setCinematicHeaderContentMode,
+                                                onTrailerMuteToggle = { cinematicTrailerMuted = !cinematicTrailerMuted },
                                             )
                                         } else {
                                             DetailHero(
@@ -1338,15 +1687,23 @@ fun MetaDetailsScreen(
                                         isSaved = isSaved,
                                         isWatched = isWatched,
                                         onPrimaryPlayClick = onPrimaryPlayClick,
+                                        featuredAction = randomEpisodeAction,
+                                        showNuvioRead = nuvioEnhancedSettings.nuvioReadEnabled && !cinematicDetailHeaderEnabled,
+                                        descriptionOnlyOverview = cinematicDetailHeaderEnabled && !useTabletLayout,
                                         onShuffleClick = onShuffleClick,
                                         shuffleEnabled = shuffleSettings.enabled,
                                         onPrimaryPlayLongClick = onPrimaryPlayLongClick,
                                         onSaveClick = toggleSaved,
                                         onSaveLongClick = openLibraryListPicker,
                                         onWatchedClick = toggleWatched,
+                                        onOpenAnimeTracking = if (supportsAnimeTracking) {
+                                            { animeTrackingEditorRequest = AnimeTrackingEditorRequest() }
+                                        } else {
+                                            null
+                                        },
                                         showManualPlayOption = showManualPlayOption,
-                                        preferredEpisodeSeasonNumber = seriesAction?.seasonNumber,
-                                        preferredEpisodeNumber = seriesAction?.episodeNumber,
+                                        preferredEpisodeSeasonNumber = primarySeasonNumber,
+                                        preferredEpisodeNumber = primaryEpisodeNumber,
                                         rewatchedEpisodes = rewatchEpisodes,
                                         focusedEpisode = focusedEpisode,
                                         hasProductionSection = hasProductionSection,
@@ -1471,6 +1828,31 @@ fun MetaDetailsScreen(
                             onToggleSaved = toggleSaved,
                         )
 
+                        if (aiAssistantSettings.enabled && supportsAiAssistant) {
+                            SmallFloatingActionButton(
+                                onClick = { showAiAssistant = true },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 18.dp, bottom = nuvioSafeBottomPadding(18.dp))
+                                    .zIndex(3f),
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = stringResource(Res.string.ai_chat_title),
+                                )
+                            }
+                        }
+                        if (showAiAssistant) {
+                            AiAssistantSheet(
+                                meta = meta,
+                                settings = aiAssistantSettings,
+                                onDismiss = { showAiAssistant = false },
+                            )
+                        }
+
                         selectedEpisodeForActions
                             ?.takeIf { selectedEpisodeZoomAnchor == null }
                             ?.let { selectedEpisode ->
@@ -1546,11 +1928,46 @@ fun MetaDetailsScreen(
                                 onPlayManually = {
                                     onEpisodeManualPlayClick(selectedEpisode)
                                 },
+                                onTracking = if (supportsAnimeTracking) {
+                                    {
+                                        animeTrackingEditorRequest = AnimeTrackingEditorRequest(
+                                            season = selectedEpisode.season,
+                                            episode = selectedEpisode.episode,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onDownload = {
+                                    episodeDownloadRequest = EpisodeDownloadRequest(
+                                        initialEpisodes = listOf(selectedEpisode),
+                                        showStartPrompt = false,
+                                    )
+                                },
                                 ratingMedia = remember(meta, selectedEpisode) { meta.ratingReference(selectedEpisode) },
                                 isEpisodeRewatched = selectedEpisodeRewatches.isRewatched(selectedEpisode),
                                 hasActiveRewatch = selectedEpisodeRewatches.isNotEmpty(),
                                 onMarkRewatched = { EpisodeRewatchActions.markRewatched(meta, selectedEpisode) },
                                 onUnmarkRewatched = { EpisodeRewatchActions.unmarkRewatched(meta, selectedEpisode) },
+                            )
+                        }
+
+                        animeTrackingEditorRequest?.let { request ->
+                            AnimeTrackingEditorSheet(
+                                meta = meta,
+                                initialSeason = request.season,
+                                initialEpisode = request.episode,
+                                onDismiss = { animeTrackingEditorRequest = null },
+                            )
+                        }
+
+                        episodeDownloadRequest?.let { request ->
+                            EpisodeDownloadFlowSheet(
+                                meta = meta,
+                                defaultEpisode = seriesActionVideo,
+                                initialEpisodes = request.initialEpisodes,
+                                showStartPrompt = request.showStartPrompt,
+                                onDismiss = { episodeDownloadRequest = null },
                             )
                         }
 
@@ -1605,6 +2022,12 @@ fun MetaDetailsScreen(
                                         meta = meta,
                                         episodes = previousSeasonEpisodes,
                                         areCurrentlyWatched = false,
+                                    )
+                                },
+                                onDownload = {
+                                    episodeDownloadRequest = EpisodeDownloadRequest(
+                                        initialEpisodes = seasonEpisodes,
+                                        showStartPrompt = false,
                                     )
                                 },
                             )
@@ -2179,12 +2602,17 @@ private fun LazyListScope.configuredMetaSectionItems(
     isSaved: Boolean,
     isWatched: Boolean,
     onPrimaryPlayClick: () -> Unit,
+    featuredAction: DetailSecondaryAction? = null,
+    showNuvioRead: Boolean = false,
+    descriptionOnlyOverview: Boolean = false,
     onShuffleClick: (() -> Unit)?,
     shuffleEnabled: Boolean,
     onPrimaryPlayLongClick: (() -> Unit)?,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
     onWatchedClick: () -> Unit,
+    onDownloadClick: (() -> Unit)? = null,
+    onOpenAnimeTracking: (() -> Unit)? = null,
     showManualPlayOption: Boolean,
     preferredEpisodeSeasonNumber: Int?,
     preferredEpisodeNumber: Int?,
@@ -2244,12 +2672,17 @@ private fun LazyListScope.configuredMetaSectionItems(
                     isSaved = isSaved,
                     isWatched = isWatched,
                     onPrimaryPlayClick = onPrimaryPlayClick,
+                    featuredAction = featuredAction,
+                    showNuvioRead = showNuvioRead,
+                    descriptionOnlyOverview = descriptionOnlyOverview,
                     onShuffleClick = onShuffleClick,
                     shuffleEnabled = shuffleEnabled,
                     onPrimaryPlayLongClick = onPrimaryPlayLongClick,
                     onSaveClick = onSaveClick,
                     onSaveLongClick = onSaveLongClick,
                     onWatchedClick = onWatchedClick,
+                    onDownloadClick = onDownloadClick,
+                    onOpenAnimeTracking = onOpenAnimeTracking,
                     showManualPlayOption = showManualPlayOption,
                     preferredEpisodeSeasonNumber = preferredEpisodeSeasonNumber,
                     preferredEpisodeNumber = preferredEpisodeNumber,
@@ -2427,12 +2860,17 @@ private fun ConfiguredMetaSections(
     isSaved: Boolean,
     isWatched: Boolean,
     onPrimaryPlayClick: () -> Unit,
+    featuredAction: DetailSecondaryAction? = null,
+    showNuvioRead: Boolean = false,
+    descriptionOnlyOverview: Boolean = false,
     onShuffleClick: (() -> Unit)?,
     shuffleEnabled: Boolean,
     onPrimaryPlayLongClick: (() -> Unit)?,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
     onWatchedClick: () -> Unit,
+    onDownloadClick: (() -> Unit)? = null,
+    onOpenAnimeTracking: (() -> Unit)? = null,
     showManualPlayOption: Boolean,
     preferredEpisodeSeasonNumber: Int?,
     preferredEpisodeNumber: Int?,
@@ -2486,6 +2924,10 @@ private fun ConfiguredMetaSections(
                     onWatchedClick = onWatchedClick,
                     onSaveClick = onSaveClick,
                     onSaveLongClick = onSaveLongClick,
+                    onAnimeTrackingClick = onOpenAnimeTracking
+                        ?.takeIf { settings.showAnimeTrackingPencil },
+                    featuredAction = featuredAction,
+                    onDownloadClick = onDownloadClick,
                 )
             }
             MetaScreenSectionKey.OVERVIEW -> {
@@ -2495,6 +2937,8 @@ private fun ConfiguredMetaSections(
                     isMdbListActive = isMdbListActive,
                     ratingOrder = ratingOrder,
                     horizontalScrollPadding = horizontalScrollPadding,
+                    showNuvioRead = showNuvioRead,
+                    descriptionOnlyOverview = descriptionOnlyOverview,
                 )
             }
             MetaScreenSectionKey.PRODUCTION -> {

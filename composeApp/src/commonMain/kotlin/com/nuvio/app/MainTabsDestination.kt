@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -35,13 +39,18 @@ import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileSwitcherTab
 import com.nuvio.app.features.settings.NavBarStyle
 import com.nuvio.app.features.settings.ThemeSettingsRepository
+import com.nuvio.app.features.trakt.TraktAuthRepository
+import com.nuvio.app.features.trakt.TraktConnectionMode
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_nav_home
 import nuvio.composeapp.generated.resources.compose_nav_library
+import nuvio.composeapp.generated.resources.compose_nav_live_tv
+import nuvio.composeapp.generated.resources.compose_settings_root_downloads_title
 import nuvio.composeapp.generated.resources.compose_nav_profile
 import nuvio.composeapp.generated.resources.compose_nav_search
+import nuvio.composeapp.generated.resources.home_trakt_friends
 import nuvio.composeapp.generated.resources.sidebar_library
 import nuvio.composeapp.generated.resources.sidebar_search
 import org.jetbrains.compose.resources.stringResource
@@ -79,7 +88,32 @@ internal fun MainTabsDestination(
         val navBarHazeState = rememberHazeState()
         val navBarStyleSetting by remember { ThemeSettingsRepository.navBarStyle }.collectAsStateWithLifecycle()
         val navBarGlowEnabled by ThemeSettingsRepository.navBarGlowEnabled.collectAsStateWithLifecycle()
-        val floatingNavigationItems = listOf(
+        val friendsNavEnabled by remember {
+            ThemeSettingsRepository.ensureLoaded()
+            ThemeSettingsRepository.friendsNavEnabled
+        }.collectAsStateWithLifecycle()
+        val liveNavEnabled by ThemeSettingsRepository.liveNavEnabled.collectAsStateWithLifecycle()
+        val libraryNavEnabled by ThemeSettingsRepository.libraryNavEnabled.collectAsStateWithLifecycle()
+        val downloadsNavEnabled by ThemeSettingsRepository.downloadsNavEnabled.collectAsStateWithLifecycle()
+        val navBarSize by ThemeSettingsRepository.navBarSize.collectAsStateWithLifecycle()
+        val traktAccount by remember {
+            TraktAuthRepository.ensureLoaded()
+            TraktAuthRepository.uiState
+        }.collectAsStateWithLifecycle()
+        // Friends tab: only while Trakt is linked and the Settings toggle is on.
+        val showFriendsTab = friendsNavEnabled &&
+            traktAccount.mode == TraktConnectionMode.CONNECTED
+        LaunchedEffect(showFriendsTab, liveNavEnabled, libraryNavEnabled, downloadsNavEnabled, selectedTab) {
+            val hiddenSelected = when (selectedTab) {
+                AppScreenTab.Friends -> !showFriendsTab
+                AppScreenTab.LiveTv -> !liveNavEnabled
+                AppScreenTab.Library -> !libraryNavEnabled
+                AppScreenTab.Downloads -> !downloadsNavEnabled
+                else -> false
+            }
+            if (hiddenSelected) onTabSelected(AppScreenTab.Home)
+        }
+        val floatingNavigationItems = listOfNotNull(
             FloatingNavigationItem(
                 selected = selectedTab == AppScreenTab.Home,
                 onClick = { onTabSelected(AppScreenTab.Home) },
@@ -92,12 +126,30 @@ internal fun MainTabsDestination(
                 drawable = Res.drawable.sidebar_search,
                 label = stringResource(Res.string.compose_nav_search),
             ),
-            FloatingNavigationItem(
+            if (downloadsNavEnabled) FloatingNavigationItem(
+                selected = selectedTab == AppScreenTab.Downloads,
+                onClick = { onTabSelected(AppScreenTab.Downloads) },
+                icon = Icons.Rounded.CloudDownload,
+                label = stringResource(Res.string.compose_settings_root_downloads_title),
+            ) else null,
+            if (liveNavEnabled) FloatingNavigationItem(
+                selected = selectedTab == AppScreenTab.LiveTv,
+                onClick = { onTabSelected(AppScreenTab.LiveTv) },
+                icon = Icons.Filled.Tv,
+                label = stringResource(Res.string.compose_nav_live_tv),
+            ) else null,
+            if (showFriendsTab) FloatingNavigationItem(
+                selected = selectedTab == AppScreenTab.Friends,
+                onClick = { onTabSelected(AppScreenTab.Friends) },
+                icon = Icons.Rounded.Groups,
+                label = stringResource(Res.string.home_trakt_friends),
+            ) else null,
+            if (libraryNavEnabled) FloatingNavigationItem(
                 selected = selectedTab == AppScreenTab.Library,
                 onClick = { onTabSelected(AppScreenTab.Library) },
                 drawable = Res.drawable.sidebar_library,
                 label = stringResource(Res.string.compose_nav_library),
-            ),
+            ) else null,
             FloatingNavigationItem(
                 selected = selectedTab == AppScreenTab.Settings,
                 onClick = { onTabSelected(AppScreenTab.Settings) },
@@ -123,7 +175,7 @@ internal fun MainTabsDestination(
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
                 if (!isTabletLayout && !useNativeBottomTabs && navBarStyleSetting == NavBarStyle.CLASSIC) {
-                    NuvioClassicNavigationBar {
+                    NuvioClassicNavigationBar(sizeScale = navBarSize.scale) {
                         NavItem(
                             selected = selectedTab == AppScreenTab.Home,
                             onClick = { onTabSelected(AppScreenTab.Home) },
@@ -136,7 +188,27 @@ internal fun MainTabsDestination(
                             icon = Res.drawable.sidebar_search,
                             contentDescription = stringResource(Res.string.compose_nav_search),
                         )
-                        NavItem(
+                        if (downloadsNavEnabled) NavItem(
+                            selected = selectedTab == AppScreenTab.Downloads,
+                            onClick = { onTabSelected(AppScreenTab.Downloads) },
+                            icon = Icons.Rounded.CloudDownload,
+                            contentDescription = stringResource(Res.string.compose_settings_root_downloads_title),
+                        )
+                        if (liveNavEnabled) NavItem(
+                            selected = selectedTab == AppScreenTab.LiveTv,
+                            onClick = { onTabSelected(AppScreenTab.LiveTv) },
+                            icon = Icons.Filled.Tv,
+                            contentDescription = stringResource(Res.string.compose_nav_live_tv),
+                        )
+                        if (showFriendsTab) {
+                            NavItem(
+                                selected = selectedTab == AppScreenTab.Friends,
+                                onClick = { onTabSelected(AppScreenTab.Friends) },
+                                icon = Icons.Rounded.Groups,
+                                contentDescription = stringResource(Res.string.home_trakt_friends),
+                            )
+                        }
+                        if (libraryNavEnabled) NavItem(
                             selected = selectedTab == AppScreenTab.Library,
                             onClick = { onTabSelected(AppScreenTab.Library) },
                             icon = Res.drawable.sidebar_library,
@@ -178,7 +250,7 @@ internal fun MainTabsDestination(
                 if (isTabletLayout && !useNativeBottomTabs) {
                     val tabletNavBarScrollState = remember { NuvioNavBarScrollState().apply { collapse() } }
                     FloatingNavigationBar(
-                        modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 416.dp),
+                        modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 576.dp),
                         scrollState = tabletNavBarScrollState,
                         hazeState = navBarHazeState,
                         contentPadding = PaddingValues(
@@ -188,6 +260,7 @@ internal fun MainTabsDestination(
                         compactSize = true,
                         items = floatingNavigationItems,
                         glowEnabled = navBarGlowEnabled,
+                        sizeScale = navBarSize.scale,
                     )
                 }
 
@@ -203,6 +276,7 @@ internal fun MainTabsDestination(
                         hazeState = navBarHazeState,
                         items = floatingNavigationItems,
                         glowEnabled = navBarGlowEnabled,
+                        sizeScale = navBarSize.scale,
                     )
                 }
             }

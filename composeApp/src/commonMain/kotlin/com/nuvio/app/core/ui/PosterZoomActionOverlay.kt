@@ -158,6 +158,7 @@ fun NuvioPosterZoomActionOverlay(
     val tokens = MaterialTheme.nuvio
     val previewShape = RoundedCornerShape(PosterZoomFinalCornerRadius)
     val hapticFeedback = LocalHapticFeedback.current
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
     val source = remember(anchor) { anchor?.source }
     val currentOnDismissed by rememberUpdatedState(onDismissed)

@@ -67,6 +67,8 @@ internal object AddonManifestParser {
     private fun JsonObject.catalogs(): List<AddonCatalog> =
         array("catalogs").map { catalogElement ->
             val catalog = catalogElement.jsonObject
+            val legacySupported = catalog.stringList("extraSupported")
+            val legacyRequired = catalog.stringList("extraRequired").toSet()
             AddonCatalog(
                 type = catalog.requiredString("type"),
                 id = catalog.requiredString("id"),
@@ -75,11 +77,15 @@ internal object AddonManifestParser {
                     extraElement.jsonObject.optionalString("name")?.takeIf { it.isNotBlank() }?.let { name ->
                         AddonExtraProperty(
                             name = name,
-                            isRequired = extraElement.jsonObject.boolean("isRequired"),
+                            isRequired = extraElement.jsonObject.boolean("isRequired") || name in legacyRequired,
                             options = extraElement.jsonObject.stringList("options"),
                             optionsLimit = extraElement.jsonObject.int("optionsLimit"),
                         )
                     }
+                }.let { declared ->
+                    val names = declared.mapTo(mutableSetOf()) { it.name }
+                    declared + (legacySupported + legacyRequired).distinct().filterNot(names::contains)
+                        .map { name -> AddonExtraProperty(name, isRequired = name in legacyRequired) }
                 },
             )
         }

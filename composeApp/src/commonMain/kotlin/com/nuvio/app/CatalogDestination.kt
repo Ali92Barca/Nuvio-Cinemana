@@ -42,14 +42,24 @@ internal object CatalogLaunchStore {
 internal fun NuvioNavigator.isShowingDetailFor(meta: MetaPreview): Boolean {
     if (ServerCatalog.collectionTarget(meta) != null) return false
     val current = currentRoute as? DetailRoute ?: return false
-    return current.type == meta.type && current.id == meta.id
+    if (current.type != meta.type || current.id != meta.id) return false
+    // Same show but a different exact episode (Friends activity tap) is a new
+    // destination, not a duplicate of the page already on screen.
+    return meta.episodeFocus == null || current.episodeFocus == meta.episodeFocus
 }
 
 internal fun NuvioNavigator.openPreview(meta: MetaPreview) {
     val collection = ServerCatalog.collectionTarget(meta)
     if (collection == null) {
         if (isShowingDetailFor(meta)) return
-        navigate(DetailRoute(type = meta.type, id = meta.id, title = meta.name))
+        navigate(
+            DetailRoute(
+                type = meta.type,
+                id = meta.id,
+                title = meta.name,
+                episodeFocus = meta.episodeFocus,
+            ),
+        )
         return
     }
     val subtitle = ServerCatalog.sourceLabel(collection)

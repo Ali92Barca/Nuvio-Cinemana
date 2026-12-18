@@ -8,7 +8,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -42,9 +45,22 @@ internal fun RootTabHost(
 
     key(profileId) {
         val tabStateHolder = rememberSaveableStateHolder()
-        val visitedTabs = remember { mutableSetOf<AppScreenTab>() }
-        val displayedTabs = remember(selectedTab) { (visitedTabs + selectedTab).toList() }
-        SideEffect { visitedTabs += selectedTab }
+        // Saveable so recreation/process-death restore re-composes every
+        // visited pane and its saved scroll/search state, not just the
+        // selected tab. A true cold start has no saved list and starts
+        // with only the initial tab.
+        var visitedTabNames by rememberSaveable { mutableStateOf(emptyList<String>()) }
+        val visitedTabs = visitedTabNames.mapNotNull { name ->
+            AppScreenTab.entries.firstOrNull { it.name == name }
+        }
+        val displayedTabs = remember(selectedTab, visitedTabNames) {
+            (visitedTabs + selectedTab).distinct()
+        }
+        SideEffect {
+            if (selectedTab.name !in visitedTabNames) {
+                visitedTabNames = visitedTabNames + selectedTab.name
+            }
+        }
 
         Layout(
             modifier = modifier.fillMaxSize(),

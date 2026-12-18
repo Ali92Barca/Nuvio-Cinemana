@@ -50,6 +50,10 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
+import com.nuvio.app.navigation.LiveTvRoute
+import com.nuvio.app.navigation.TraktFriendsRoute
+import com.nuvio.app.features.home.TraktFriendsPage
+import com.nuvio.app.features.livetv.LiveTvScreen
 import com.nuvio.app.features.simkl.SimklSyncRepository
 import com.nuvio.app.features.simkl.SimklMutationRepository
 import com.nuvio.app.features.simkl.activeRewatchSessionId
@@ -275,7 +279,16 @@ internal fun MainAppContent(
         val focusManager = LocalFocusManager.current
         val uriHandler = LocalUriHandler.current
         val coroutineScope = rememberCoroutineScope()
+        // rememberSaveable is the cold-start/restore distinction: a true
+        // cold start (task removed, no saved state) starts on initialTab
+        // (Home), while activity recreation and process-death restore bring
+        // back the tab Ali left. Plain remember reset to Home on every
+        // recreation, which read as "leaving the app resets everything".
         var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+        // No restored-route reset here: rememberNavBackStack only restores
+        // when saved state exists (recreation / process death), and that
+        // restore must land exactly where Ali left, Downloads included.
+        // A true cold start has no saved stack and opens TabsRoute/Home.
         var searchFocusRequestCount by remember { mutableStateOf(0) }
         val homeScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val searchScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
@@ -380,6 +393,7 @@ internal fun MainAppContent(
     val cloudLibraryPlayNotConnectedText = stringResource(Res.string.cloud_library_play_not_connected)
     val nativeTabHomeTitle = stringResource(Res.string.compose_nav_home)
     val nativeTabSearchTitle = stringResource(Res.string.compose_nav_search)
+    val nativeTabLiveTvTitle = stringResource(Res.string.compose_nav_live_tv)
     val nativeTabLibraryTitle = stringResource(Res.string.compose_nav_library)
     val nativeTabProfileTitle = stringResource(Res.string.compose_nav_profile)
     val nativeSwitchProfileTitle = stringResource(Res.string.compose_settings_root_switch_profile_title)
@@ -455,6 +469,9 @@ internal fun MainAppContent(
                 searchFocusRequestCount++
                 searchScrollToTopRequests.tryEmit(Unit)
             }
+            AppScreenTab.Downloads -> Unit
+            AppScreenTab.LiveTv -> Unit
+            AppScreenTab.Friends -> Unit
             AppScreenTab.Library -> libraryScrollToTopRequests.tryEmit(Unit)
             AppScreenTab.Settings -> settingsRootActionRequests.tryEmit(Unit)
         }
@@ -489,6 +506,8 @@ internal fun MainAppContent(
     LaunchedEffect(
         nativeTabHomeTitle,
         nativeTabSearchTitle,
+        downloadsTitle,
+        nativeTabLiveTvTitle,
         nativeTabLibraryTitle,
         nativeTabProfileTitle,
         nativeSwitchProfileTitle,
@@ -498,6 +517,8 @@ internal fun MainAppContent(
         NativeTabBridge.publishTabTitles(
             home = nativeTabHomeTitle,
             search = nativeTabSearchTitle,
+            downloads = downloadsTitle,
+            liveTv = nativeTabLiveTvTitle,
             library = nativeTabLibraryTitle,
             profile = nativeTabProfileTitle,
         )
@@ -660,9 +681,13 @@ internal fun MainAppContent(
                 offlineLaunchRouteHandled = true
             }
 
-            NetworkCondition.NoInternet,
-            NetworkCondition.ServersUnreachable,
-            -> {
+            NetworkCondition.ServersUnreachable -> {
+                // Servers unreachable (e.g. backend hiccup) must not hijack
+                // startup to Downloads; Home stays first as requested.
+                offlineLaunchRouteHandled = true
+            }
+
+            NetworkCondition.NoInternet -> {
                 offlineLaunchRouteHandled = true
                 val hasPlayableDownload = completedDownloads.any {
                     DownloadsRepository.playableLocalFileUri(it) != null
@@ -1479,6 +1504,11 @@ internal fun MainAppContent(
                                 onPosterLongClick = { meta ->
                                     openPosterActions(PosterActionTarget(preview = meta))
                                 },
+                                onFriendListPosterLongClick = { meta, onDismissed ->
+                                    openPosterActions(
+                                        PosterActionTarget(preview = meta, onDismissed = onDismissed),
+                                    )
+                                },
                                 onLibraryPosterClick = { item ->
                                     navController.navigate(
                                         DetailRoute(type = item.type, id = item.id, title = item.name),
@@ -1530,7 +1560,19 @@ internal fun MainAppContent(
                                     }
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
+                                onOpenDownload = ::openDownloadedItem,
+                                onOpenDownloadDetails = { item ->
+                                    navController.navigate(
+                                        DetailRoute(
+                                            type = item.parentMetaType,
+                                            id = item.parentMetaId,
+                                            title = item.title,
+                                        ),
+                                    )
+                                },
                                 onCalendarClick = { navController.navigate(CalendarRoute(calendarTitle)) },
+                                onLiveTvClick = { navController.navigate(LiveTvRoute) },
+                                onFriendsClick = { navController.navigate(TraktFriendsRoute) },
                                 onContinueWatchingClick = onContinueWatchingClick,
                                 onContinueWatchingLongPress = onContinueWatchingLongPress,
                                 onSwitchProfile = onSwitchProfile,
@@ -1613,8 +1655,15 @@ internal fun MainAppContent(
                                 profileSwitchLoading = true
                                 NativeTabBridge.publishTabBarVisible(false)
                                 activateTab(AppScreenTab.Home)
-                                ProfileRepository.selectProfile(profile.profileIndex)
-                                SyncManager.pullAllForProfile(profile.profileIndex)
+                                // Defer the heavy synchronous repository reload
+                                // until the loading state has rendered; running it
+                                // inline froze the UI (force-close dialog).
+                                coroutineScope.launch {
+                                    kotlinx.coroutines.delay(50)
+                                    ProfileRepository.preload(profile.profileIndex)
+                                    ProfileRepository.selectProfile(profile.profileIndex)
+                                    SyncManager.pullAllForProfile(profile.profileIndex)
+                                }
                             }
                         },
                         onAddProfileRequested = onSwitchProfile,
@@ -1738,6 +1787,22 @@ internal fun MainAppContent(
                 }
                 entry<CalendarRoute> { route ->
                     CalendarDestination(route = route, navController = navController)
+                }
+                entry<LiveTvRoute> {
+                    LiveTvScreen(modifier = Modifier.fillMaxSize())
+                }
+                entry<TraktFriendsRoute> {
+                    TraktFriendsPage(
+                        profileId = activeProfileIndex ?: ProfileRepository.activeProfileId,
+                        onBack = { navController.popBackStack() },
+                        onPosterClick = navController::openPreview,
+                        onPosterLongClick = { meta -> openPosterActions(PosterActionTarget(preview = meta)) },
+                        onFriendListPosterLongClick = { meta, onDismissed ->
+                            openPosterActions(
+                                PosterActionTarget(preview = meta, onDismissed = onDismissed),
+                            )
+                        },
+                    )
                 }
                 entry<DownloadShowRoute> { route ->
                     DownloadShowDestination(
@@ -1999,6 +2064,7 @@ internal fun MainAppContent(
                         onDismissed = {
                             selectedPosterActionTarget = null
                             selectedPosterAnchor = null
+                            posterActionTarget.onDismissed?.invoke()
                         },
                     )
                 }

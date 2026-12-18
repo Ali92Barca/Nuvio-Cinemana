@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -105,6 +107,10 @@ fun PersonDetailScreen(
         WatchedRepository.uiState
     }.collectAsStateWithLifecycle()
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
+    val favoritePeopleState by remember {
+        FavoritePeopleRepository.ensureLoaded()
+        FavoritePeopleRepository.uiState
+    }.collectAsStateWithLifecycle()
     val resolvedAvatarTransitionKey = avatarTransitionKey ?: castAvatarSharedTransitionKey(personId)
 
     LaunchedEffect(personId) {
@@ -157,6 +163,22 @@ fun PersonDetailScreen(
             )
             }
 
+        (uiState as? PersonDetailUiState.Success)?.personDetail?.let { person ->
+            val isFavorite = favoritePeopleState.people.any { it.tmdbId == person.tmdbId }
+            IconButton(
+                onClick = { FavoritePeopleRepository.toggle(person) },
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(end = 4.dp, top = 4.dp)
+                    .align(Alignment.TopEnd),
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = stringResource(Res.string.profile_insights_favorite_people_title),
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
         if (!LocalUseNativeNavigation.current) {
             IconButton(
                 onClick = onBack,

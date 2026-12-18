@@ -76,6 +76,7 @@ suspend fun fetchCatalogPage(
     skip: Int? = null,
     maxItems: Int? = null,
     forceRefresh: Boolean = false,
+    extras: Map<String, String> = emptyMap(),
 ): CatalogPage {
     val url = buildCatalogUrl(
         manifestUrl = manifestUrl,
@@ -84,6 +85,7 @@ suspend fun fetchCatalogPage(
         genre = genre,
         search = search,
         skip = skip,
+        extras = extras,
     )
     val payload = deduplicatedHttpGetText(
         url = url,
@@ -93,7 +95,16 @@ suspend fun fetchCatalogPage(
         payload = payload,
         maxItems = maxItems,
     )
-    val nextSkip = if (parsed.rawItemCount > 0) {
+    val providerCursor = if (manifestUrl in setOf(
+        "https://cee.nuvio.invalid/manifest.json", "https://cinemana.nuvio.invalid/manifest.json"
+    )) runCatching {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
+        json?.get("nextSkip")
+    }.getOrNull() else null
+    val nextSkip = if (providerCursor != null) {
+        (providerCursor as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.toIntOrNull()?.takeIf { it > (skip ?: 0) }
+    } else if (parsed.rawItemCount > 0) {
         (skip ?: 0) + parsed.rawItemCount
     } else {
         null
@@ -182,11 +193,15 @@ internal fun buildCatalogUrl(
     genre: String?,
     search: String?,
     skip: Int?,
+    extras: Map<String, String> = emptyMap(),
 ): String {
     val extraParts = buildList {
         if (!search.isNullOrBlank()) add("search=${search.encodeCatalogExtra()}")
         if (!genre.isNullOrBlank()) add("genre=${genre.encodeCatalogExtra()}")
         if (skip != null && skip > 0) add("skip=$skip")
+        extras.forEach { (name, value) ->
+            if (name in setOf("year", "sort", "language")) add("$name=${value.encodeCatalogExtra()}")
+        }
     }
 
     return buildAddonResourceUrl(

@@ -40,6 +40,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.nuvio.app.features.downloads.DownloadStatus
+import com.nuvio.app.features.downloads.DownloadsRepository
+import nuvio.composeapp.generated.resources.compose_player_downloaded
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +122,14 @@ fun DetailSeriesContent(
     onEpisodeLongPress: ((MetaVideo) -> Unit)? = null,
     onSeasonLongPress: ((Int) -> Unit)? = null,
 ) {
+    val downloads by DownloadsRepository.uiState.collectAsState()
+    // Observe the download index without rescanning storage on each details route.
+    val downloadedEpisodes = remember(meta.id, downloads.items) {
+        downloads.items.asSequence()
+            .filter { it.status == DownloadStatus.Completed && it.parentMetaId == meta.id }
+            .map { it.seasonNumber to it.episodeNumber }
+            .toSet()
+    }
     val hasVideos = meta.videos.isNotEmpty()
     if (meta.type != "series" && !hasVideos) return
 
@@ -224,6 +236,7 @@ fun DetailSeriesContent(
                     val seasonEpisodes = groupedEpisodes.getValue(seasonForContent)
                     if (episodeCardStyle == MetaEpisodeCardStyle.Horizontal) {
                         EpisodeHorizontalRow(
+                            downloadedEpisodes = downloadedEpisodes,
                             episodes = seasonEpisodes,
                             maxWidthDp = containerWidthDp,
                             horizontalScrollPadding = horizontalScrollPadding,
@@ -257,6 +270,8 @@ fun DetailSeriesContent(
                                     fallbackVideoId = episode.id,
                                 )
                                 EpisodeListCard(
+                                    isDownloaded = episode.season != null && episode.episode != null &&
+                                        (episode.season to episode.episode) in downloadedEpisodes,
                                     video = episode,
                                     fallbackImage = meta.background ?: meta.poster,
                                     progressEntry = progressByVideoId[episodeVideoId],
@@ -344,7 +359,16 @@ internal fun DetailSeriesListEpisode(
             episodeNumber = episode.episode,
             fallbackVideoId = episode.id,
         )
+        val downloadsState by com.nuvio.app.features.downloads.DownloadsRepository.uiState.collectAsState()
+        val downloadedEpisodes = remember(meta.id, downloadsState.items) {
+            downloadsState.items.asSequence()
+                .filter { it.status == com.nuvio.app.features.downloads.DownloadStatus.Completed && it.parentMetaId == meta.id }
+                .map { it.seasonNumber to it.episodeNumber }
+                .toSet()
+        }
         EpisodeListCard(
+            isDownloaded = episode.season != null && episode.episode != null &&
+                (episode.season to episode.episode) in downloadedEpisodes,
             video = episode,
             fallbackImage = meta.background ?: meta.poster,
             progressEntry = progressByVideoId[episodeVideoId],
@@ -712,6 +736,7 @@ private fun SeasonPosterButton(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeHorizontalRow(
+    downloadedEpisodes: Set<Pair<Int?, Int?>>,
     episodes: List<MetaVideo>,
     maxWidthDp: Float,
     horizontalScrollPadding: Dp,
@@ -771,6 +796,8 @@ private fun EpisodeHorizontalRow(
                 fallbackVideoId = episode.id,
             )
             EpisodeHorizontalCard(
+                isDownloaded = episode.season != null && episode.episode != null &&
+                    (episode.season to episode.episode) in downloadedEpisodes,
                 video = episode,
                 fallbackImage = fallbackImage,
                 progressEntry = progressByVideoId[episodeVideoId],
@@ -797,6 +824,7 @@ private fun EpisodeHorizontalRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeHorizontalCard(
+    isDownloaded: Boolean,
     video: MetaVideo,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
@@ -906,7 +934,7 @@ private fun EpisodeHorizontalCard(
         ) {
             if (isEpisodic) {
                 EpisodeCodeBadge(
-                    text = video.episodeBadge(),
+                    text = if (isDownloaded) video.episodeBadge() + " · " + stringResource(Res.string.compose_player_downloaded) else video.episodeBadge(),
                     textSize = metrics.badgeTextSize,
                     radius = metrics.badgeRadius,
                     horizontalPadding = metrics.badgeHorizontalPadding,
@@ -1200,6 +1228,7 @@ private fun ImdbEpisodeRatingBadge(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeListCard(
+    isDownloaded: Boolean,
     video: MetaVideo,
     fallbackImage: String?,
     progressEntry: WatchProgressEntry?,
@@ -1269,7 +1298,7 @@ private fun EpisodeListCard(
 
                 if (isEpisodic) {
                     EpisodeCodeBadge(
-                        text = video.episodeBadge(),
+                        text = if (isDownloaded) video.episodeBadge() + " · " + stringResource(Res.string.compose_player_downloaded) else video.episodeBadge(),
                         textSize = sizing.badgeTextSize,
                         radius = sizing.badgeRadius,
                         horizontalPadding = sizing.badgeHorizontalPadding,

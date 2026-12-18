@@ -287,6 +287,26 @@ object MetaDetailsRepository {
             val payload = fetchAddonResponseText(url)
             log.d { "Raw payload length=${payload.length}, first 500 chars: ${payload.take(500)}" }
             val result = MetaDetailsParser.parse(payload)
+            com.nuvio.app.features.watchprogress.VerifiedSeriesRoutes.learn(result)
+            if (result.type in setOf("movie", "film")) {
+                com.nuvio.app.features.watchprogress.VerifiedMovieAliases.remember(
+                    result.id,
+                    result.enrichmentImdbId,
+                    result.enrichmentTmdbId,
+                )
+            }
+            com.nuvio.app.features.watchprogress.VerifiedSeriesRoutes.learn(result)
+            // External IPTV metas without public ids (GhostVod/Better Stream
+            // «AR-TR-S – …») feed the unified identity graph asynchronously;
+            // the revision bump refreshes checkmarks/CW when the link lands.
+            com.nuvio.app.features.watchprogress.ExternalSeriesIdentity.learnAsync(result)
+            if (result.type in setOf("movie", "film")) {
+                com.nuvio.app.features.watchprogress.VerifiedMovieAliases.remember(
+                    result.id,
+                    result.enrichmentImdbId,
+                    result.enrichmentTmdbId,
+                )
+            }
             val tmdbEnriched = withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
                 TmdbMetadataService.enrichMeta(
                     meta = result,

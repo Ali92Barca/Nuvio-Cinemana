@@ -172,7 +172,12 @@ internal fun MetaDetails.seriesPrimaryAction(
     }
     return seriesPrimaryAction(
         content = content,
-        entries = entries,
+        entries = entries + com.nuvio.app.features.watchprogress.projectSeriesRouteProgress(this, entries)
+            .mapNotNull { (videoId, entry) ->
+                val video = videos.firstOrNull { it.id == videoId } ?: return@mapNotNull null
+                entry.copy(parentMetaId = id, parentMetaType = type, videoId = videoId,
+                    seasonNumber = video.season, episodeNumber = video.episode)
+            },
         watchedItems = effectiveWatchedItems,
         todayIsoDate = todayIsoDate,
         preferFurthestEpisode = preferFurthestEpisode,

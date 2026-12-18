@@ -5,6 +5,9 @@ import com.nuvio.app.core.ui.NativeNavigationTab
 enum class AppScreenTab {
     Home,
     Search,
+    Downloads,
+    LiveTv,
+    Friends,
     Library,
     Settings,
     ;
@@ -18,6 +21,10 @@ enum class AppScreenTab {
 internal fun AppScreenTab.toNativeNavigationTab(): NativeNavigationTab = when (this) {
     AppScreenTab.Home -> NativeNavigationTab.Home
     AppScreenTab.Search -> NativeNavigationTab.Search
+    AppScreenTab.Downloads -> NativeNavigationTab.Downloads
+    AppScreenTab.LiveTv -> NativeNavigationTab.LiveTv
+    // No native Friends tab; the compose bar owns it.
+    AppScreenTab.Friends -> NativeNavigationTab.Home
     AppScreenTab.Library -> NativeNavigationTab.Library
     AppScreenTab.Settings -> NativeNavigationTab.Settings
 }
@@ -25,6 +32,8 @@ internal fun AppScreenTab.toNativeNavigationTab(): NativeNavigationTab = when (t
 internal fun NativeNavigationTab.toAppScreenTab(): AppScreenTab = when (this) {
     NativeNavigationTab.Home -> AppScreenTab.Home
     NativeNavigationTab.Search -> AppScreenTab.Search
+    NativeNavigationTab.Downloads -> AppScreenTab.Downloads
+    NativeNavigationTab.LiveTv -> AppScreenTab.LiveTv
     NativeNavigationTab.Library -> AppScreenTab.Library
     NativeNavigationTab.Settings -> AppScreenTab.Settings
 }

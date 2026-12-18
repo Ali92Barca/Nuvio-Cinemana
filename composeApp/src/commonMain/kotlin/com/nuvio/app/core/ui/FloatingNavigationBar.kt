@@ -29,6 +29,7 @@ internal expect fun FloatingNavigationBar(
     contentPadding: PaddingValues = floatingNavigationBarPadding(),
     compactSize: Boolean = false,
     glowEnabled: Boolean = true,
+    sizeScale: Float = 1f,
 )
 
 @Composable

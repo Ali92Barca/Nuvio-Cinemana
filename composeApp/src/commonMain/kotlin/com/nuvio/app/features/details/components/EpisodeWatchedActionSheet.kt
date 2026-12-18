@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAddCheckCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -72,6 +74,8 @@ fun EpisodeWatchedActionSheet(
     hasActiveRewatch: Boolean = false,
     onMarkRewatched: () -> Unit = {},
     onUnmarkRewatched: () -> Unit = {},
+    onTracking: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
@@ -193,6 +197,26 @@ fun EpisodeWatchedActionSheet(
                                 },
                             )
                         }
+                        if (onTracking != null) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Default.Edit,
+                                title = stringResource(Res.string.anime_tracking_action),
+                                onClick = {
+                                    onTracking()
+                                    dismiss()
+                                },
+                            )
+                        }
+                        if (onDownload != null) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Default.Download,
+                                title = stringResource(Res.string.streams_download_file),
+                                onClick = {
+                                    onDownload()
+                                    dismiss()
+                                },
+                            )
+                        }
                         if (showPlayManually && onPlayManually != null) {
                             NuvioBottomSheetActionRow(
                                 icon = Icons.Default.PlayArrow,
@@ -219,6 +243,7 @@ fun SeasonWatchedActionSheet(
     onDismiss: () -> Unit,
     onToggleSeasonWatched: () -> Unit,
     onMarkPreviousSeasonsWatched: () -> Unit,
+    onDownload: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
@@ -260,6 +285,18 @@ fun SeasonWatchedActionSheet(
                     }
                 },
             )
+            if (onDownload != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Default.Download,
+                    title = stringResource(Res.string.streams_download_file),
+                    onClick = {
+                        onDownload()
+                        coroutineScope.launch {
+                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+                        }
+                    },
+                )
+            }
             if (canMarkPreviousSeasons) {
                 NuvioBottomSheetActionRow(
                     icon = Icons.Default.DoneAll,

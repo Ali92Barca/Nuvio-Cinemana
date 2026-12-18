@@ -357,6 +357,13 @@ internal fun AppGate(
 
         when (authState) {
             is AuthState.Loading -> {
+                // Already inside Main (resume / process-death restore):
+                // a transient Loading must not re-enter the profile gate,
+                // whose selectProfile resets Home/Search repositories and
+                // reads as everything resetting on return.
+                if (gateScreen == AppGateScreen.Main.name) {
+                    return@LaunchedEffect
+                }
                 if (hasCachedProfileAccess) {
                     enterProfileGate(cachedProfiles, syncOnEnter = false)
                 } else {
@@ -364,6 +371,11 @@ internal fun AppGate(
                 }
             }
             is AuthState.Unauthenticated -> {
+                if (gateScreen == AppGateScreen.Main.name && allowCachedProfileAccess) {
+                    // Same transient as Loading above; a real sign-out has
+                    // no cached profile access and still falls through to Auth.
+                    return@LaunchedEffect
+                }
                 if (allowCachedProfileAccess) {
                     enterProfileGate(cachedProfiles, syncOnEnter = false)
                 } else {

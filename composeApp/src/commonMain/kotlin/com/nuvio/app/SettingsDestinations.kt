@@ -20,6 +20,7 @@ import com.nuvio.app.navigation.CollectionsRoute
 import com.nuvio.app.navigation.FolderDetailRoute
 import com.nuvio.app.navigation.NuvioNavigator
 import com.nuvio.app.navigation.PartyRoute
+import com.nuvio.app.navigation.PersonDetailRoute
 import com.nuvio.app.navigation.SettingsPageRoute
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.party_title
@@ -63,6 +64,16 @@ internal fun SettingsRootDestination(
         },
         onCheckForUpdatesClick = onCheckForUpdates,
         onTestUpdateBannerClick = onTestUpdateBanner,
+        onPosterClick = rememberOpenMeta(navController),
+        onFavoritePersonClick = { person ->
+            navController.navigate(
+                PersonDetailRoute(
+                    personId = person.tmdbId,
+                    personName = person.name,
+                    personPhoto = person.photo,
+                ),
+            )
+        },
     )
 }
 

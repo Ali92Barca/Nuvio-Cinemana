@@ -78,14 +78,32 @@ internal fun DownloadActionSheet(
             DownloadSheetHeader(item = item, watchStatus = watchStatus)
             NuvioBottomSheetDivider()
             when (item.status) {
-                DownloadStatus.Completed -> NuvioBottomSheetActionRow(
-                    icon = Icons.Rounded.PlayArrow,
-                    title = stringResource(
-                        if (watchStatus.progress > 0f) Res.string.action_resume else Res.string.action_play,
-                    ),
-                    onClick = { dismissAfter(onPlay) },
-                )
+                DownloadStatus.Completed -> {
+                    NuvioBottomSheetActionRow(
+                        icon = Icons.Rounded.PlayArrow,
+                        title = stringResource(
+                            if (watchStatus.progress > 0f) Res.string.action_resume else Res.string.action_play,
+                        ),
+                        onClick = { dismissAfter(onPlay) },
+                    )
+                    if (item.errorMessage != null || item.subtitleRequests.isNotEmpty() ||
+                        item.sourceSubtitles.isNotEmpty() || item.externalSubtitles.isNotEmpty()
+                    ) {
+                        // Retry saving any subtitles that failed during the
+                        // download; the video itself is already complete.
+                        NuvioBottomSheetActionRow(
+                            icon = Icons.Rounded.Refresh,
+                            title = stringResource(Res.string.action_retry),
+                            onClick = { dismissAfter(onToggleTransfer) },
+                        )
+                    }
+                }
                 DownloadStatus.Downloading -> NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Pause,
+                    title = stringResource(Res.string.compose_action_pause),
+                    onClick = { dismissAfter(onToggleTransfer) },
+                )
+                DownloadStatus.Waiting -> NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.Pause,
                     title = stringResource(Res.string.compose_action_pause),
                     onClick = { dismissAfter(onToggleTransfer) },

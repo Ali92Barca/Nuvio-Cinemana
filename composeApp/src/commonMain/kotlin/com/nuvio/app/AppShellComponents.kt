@@ -15,8 +15,13 @@ import com.nuvio.app.features.cloud.CloudLibraryFile
 import com.nuvio.app.features.cloud.CloudLibraryItem
 import com.nuvio.app.features.home.HomeCatalogSection
 import com.nuvio.app.features.home.HomeScreen
+import com.nuvio.app.features.home.TraktFriendsPage
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadsScreen
 import com.nuvio.app.features.library.LibraryItem
+import com.nuvio.app.features.livetv.LiveTvScreen
 import com.nuvio.app.features.library.LibraryScreen
 import com.nuvio.app.features.library.LibrarySection
 import com.nuvio.app.features.library.LibrarySortOption
@@ -69,12 +74,15 @@ internal data class AppTabActions(
     val onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     val onPosterClick: ((MetaPreview) -> Unit)? = null,
     val onPosterLongClick: ((MetaPreview) -> Unit)? = null,
+    val onFriendListPosterLongClick: ((MetaPreview, () -> Unit) -> Unit)? = null,
     val onLibraryPosterClick: ((LibraryItem) -> Unit)? = null,
     val onLibraryPosterLongClick: ((LibraryItem, LibrarySection) -> Unit)? = null,
     val onLibrarySectionViewAllClick: ((LibrarySection, LibrarySortOption) -> Unit)? = null,
     val onCloudFilePlay: ((CloudLibraryItem, CloudLibraryFile) -> Unit)? = null,
     val onConnectCloudClick: (() -> Unit)? = null,
     val onDownloadsClick: () -> Unit = {},
+    val onOpenDownload: ((DownloadItem) -> Unit)? = null,
+    val onOpenDownloadDetails: ((DownloadItem) -> Unit)? = null,
     val onCalendarClick: () -> Unit = {},
     val onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
     val onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
@@ -93,6 +101,8 @@ internal data class AppTabActions(
     val onTestUpdateBannerClick: (() -> Unit)? = null,
     val onCollectionsSettingsClick: () -> Unit = {},
     val onWatchPartySettingsClick: () -> Unit = {},
+    val onLiveTvClick: () -> Unit = {},
+    val onFriendsClick: () -> Unit = {},
     val onFolderClick: ((collectionId: String, folderId: String) -> Unit)? = null,
     val onRequestedSettingsPageConsumed: () -> Unit = {},
     val onInitialHomeContentRendered: () -> Unit = {},
@@ -122,6 +132,7 @@ internal fun AppTabHost(
                         onCatalogClick = actions.onCatalogClick,
                         onPosterClick = actions.onPosterClick,
                         onPosterLongClick = actions.onPosterLongClick,
+                        onFriendListPosterLongClick = actions.onFriendListPosterLongClick,
                         onContinueWatchingClick = actions.onContinueWatchingClick,
                         onContinueWatchingLongPress = actions.onContinueWatchingLongPress,
                         continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
@@ -139,6 +150,29 @@ internal fun AppTabHost(
                     onPosterLongClick = actions.onPosterLongClick,
                     searchFocusRequestCount = state.searchFocusRequestCount,
                     scrollToTopRequests = requests.searchScrollToTopRequests,
+                )
+            }
+
+            AppScreenTab.Downloads -> {
+                DownloadsScreen(
+                    onBack = {},
+                    onOpenDownload = { item -> actions.onOpenDownload?.invoke(item) },
+                    onOpenDetails = { item -> actions.onOpenDownloadDetails?.invoke(item) },
+                    isRootTab = true,
+                )
+            }
+
+            AppScreenTab.LiveTv -> {
+                LiveTvScreen(modifier = Modifier.fillMaxSize())
+            }
+
+            AppScreenTab.Friends -> {
+                TraktFriendsPage(
+                    profileId = state.profileId ?: ProfileRepository.activeProfileId,
+                    onBack = {},
+                    onPosterClick = { meta -> actions.onPosterClick?.invoke(meta) },
+                    onPosterLongClick = actions.onPosterLongClick,
+                    onFriendListPosterLongClick = actions.onFriendListPosterLongClick,
                 )
             }
 
@@ -183,6 +217,8 @@ internal fun AppTabHost(
                     onTestUpdateBannerClick = actions.onTestUpdateBannerClick,
                     onCollectionsClick = actions.onCollectionsSettingsClick,
                     onWatchPartyClick = actions.onWatchPartySettingsClick,
+                    onLiveTvClick = actions.onLiveTvClick,
+                    onFriendsClick = actions.onFriendsClick,
                 )
             }
         }

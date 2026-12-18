@@ -32,6 +32,8 @@ internal object MetaDetailsParser {
 
         return MetaDetails(
             id = meta.requiredString("id"),
+            enrichmentTmdbId = (meta.string("moviedb_id") ?: meta.string("tmdbId"))?.toIntOrNull()?.takeIf { it > 0 },
+            enrichmentImdbId = meta.string("imdbId")?.takeIf { it.matches(Regex("tt[0-9]+")) },
             type = meta.requiredString("type"),
             name = meta.requiredString("name"),
             imdbId = meta.string("imdb_id"),

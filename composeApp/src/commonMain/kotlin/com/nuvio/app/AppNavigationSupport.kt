@@ -26,6 +26,8 @@ internal val navigationSavedStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
         polymorphic(NavKey::class) {
             subclass(TabsRoute::class, TabsRoute.serializer())
+            subclass(LiveTvRoute::class, LiveTvRoute.serializer())
+            subclass(TraktFriendsRoute::class, TraktFriendsRoute.serializer())
             subclass(DetailRoute::class, DetailRoute.serializer())
             subclass(PersonDetailRoute::class, PersonDetailRoute.serializer())
             subclass(EntityBrowseRoute::class, EntityBrowseRoute.serializer())
@@ -86,6 +88,10 @@ internal data class PosterActionTarget(
     val preview: MetaPreview,
     val libraryItem: LibraryItem? = null,
     val libraryListKey: String? = null,
+    // Invoked when the action sheet is dismissed (cancel/back/action).
+    // Friend-list long-press uses it to restore the hidden lists dialog
+    // with its section/list/page/scroll state (Test 7 behavior).
+    val onDismissed: (() -> Unit)? = null,
 )
 
 internal fun PlayerLaunch.toExternalPlayerPlaybackRequest(): ExternalPlayerPlaybackRequest =

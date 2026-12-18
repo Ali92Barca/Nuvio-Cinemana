@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,9 +37,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 import org.jetbrains.compose.resources.DrawableResource
@@ -109,13 +114,38 @@ fun rememberNuvioNavBarScrollState(): NuvioNavBarScrollState {
  * @param hazeState Optional [HazeState] whose source is placed on the content behind this bar.
  *                  When provided, the pill gets a blur-through effect.
  */
+/**
+ * One shared label size for the whole bar: the longest label is measured
+ * and every label scales down together until it fits its tab, so labels
+ * are never truncated and never differ in size from each other.
+ */
+@Composable
+internal fun rememberNavLabelFontSize(
+    labels: List<String>,
+    itemWidthDp: Float,
+    baseFontSize: TextUnit,
+): TextUnit {
+    val measurer = rememberTextMeasurer(cacheSize = labels.size.coerceAtLeast(1) * 2)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    if (labels.isEmpty() || itemWidthDp <= 0f) return baseFontSize
+    val style = TextStyle(fontSize = baseFontSize, fontWeight = FontWeight.Bold)
+    val longestPx = labels.maxOf { measurer.measure(it, style, maxLines = 1).size.width }
+    val availablePx = with(density) { (itemWidthDp - 8f).coerceAtLeast(1f).dp.toPx() }
+    if (longestPx <= availablePx) return baseFontSize
+    val scaled = baseFontSize.value * (availablePx / longestPx)
+    return scaled.coerceAtLeast(7f).sp
+}
+
 @Composable
 fun NuvioNavigationBar(
+    itemCount: Int = 5,
+    labels: List<String> = emptyList(),
     modifier: Modifier = Modifier,
     scrollState: NuvioNavBarScrollState? = null,
     hazeState: HazeState? = null,
     contentPadding: PaddingValues = floatingNavigationBarPadding(),
     compactSize: Boolean = false,
+    sizeScale: Float = 1f,
     content: @Composable NuvioNavigationBarScope.() -> Unit,
 ) {
     val labelFraction by animateFloatAsState(
@@ -128,17 +158,27 @@ fun NuvioNavigationBar(
     )
 
     // Dynamic horizontal padding: pill shrinks when labels are hidden — driven by same labelFraction
-    val expandedHorizontalPadding = 28.dp
-    val collapsedHorizontalPadding = 58.dp
+    val expandedHorizontalPadding = if (itemCount > 5) 8.dp else 28.dp
+    val collapsedHorizontalPadding = if (itemCount > 5) 8.dp else 58.dp
     val horizontalPadding = expandedHorizontalPadding + (collapsedHorizontalPadding - expandedHorizontalPadding) * (1f - labelFraction)
 
     // Outer container — no background, just safe padding
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(contentPadding),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val itemWidthDp = if (itemCount > 0) {
+            (maxWidth.value - horizontalPadding.value * 2 - 12f) / itemCount
+        } else {
+            0f
+        }
+        val labelFontSize = rememberNavLabelFontSize(
+            labels = labels,
+            itemWidthDp = itemWidthDp,
+            baseFontSize = (9f * sizeScale).sp,
+        )
         // The floating pill
         val pillModifier = Modifier
             .padding(horizontal = horizontalPadding)
@@ -170,6 +210,8 @@ fun NuvioNavigationBar(
                     rowScope = this,
                     labelFraction = labelFraction,
                     compactSize = compactSize,
+                    sizeScale = sizeScale,
+                    labelFontSize = labelFontSize,
                 ).content()
             }
         }
@@ -211,9 +253,11 @@ private class NuvioNavigationBarScopeImpl(
     private val rowScope: androidx.compose.foundation.layout.RowScope,
     private val labelFraction: Float,
     private val compactSize: Boolean,
+    private val sizeScale: Float = 1f,
+    private val labelFontSize: TextUnit = 9.sp,
 ) : NuvioNavigationBarScope {
-    private val iconSize = if (compactSize) 24.dp else 28.dp
-    private val itemVerticalPadding = if (compactSize) 4.dp else NuvioTokens.Space.s6
+    private val iconSize = (if (compactSize) 24.dp else 28.dp) * sizeScale
+    private val itemVerticalPadding = (if (compactSize) 4.dp else NuvioTokens.Space.s6) * sizeScale
 
     @Composable
     override fun NavItem(
@@ -260,7 +304,7 @@ private class NuvioNavigationBarScopeImpl(
                     contentDescription = contentDescription,
                     tint = if (selected) Color.White else iconColor,
                 )
-                NavItemLabel(label = label, labelFraction = labelFraction, iconColor = iconColor, selected = selected, compactSize = compactSize)
+                NavItemLabel(label = label, labelFraction = labelFraction, iconColor = iconColor, selected = selected, compactSize = compactSize, labelFontSize = labelFontSize)
             }
         }
     }
@@ -309,7 +353,7 @@ private class NuvioNavigationBarScopeImpl(
                     contentDescription = contentDescription,
                     tint = if (selected) Color.White else iconColor,
                 )
-                NavItemLabel(label = label, labelFraction = labelFraction, iconColor = iconColor, selected = selected, compactSize = compactSize)
+                NavItemLabel(label = label, labelFraction = labelFraction, iconColor = iconColor, selected = selected, compactSize = compactSize, labelFontSize = labelFontSize)
             }
         }
     }
@@ -353,7 +397,7 @@ private class NuvioNavigationBarScopeImpl(
                 } else {
                     content()
                 }
-                NavItemLabel(label = label, labelFraction = labelFraction, iconColor = iconColor, selected = selected, compactSize = compactSize)
+                NavItemLabel(label = label, labelFraction = labelFraction, iconColor = iconColor, selected = selected, compactSize = compactSize, labelFontSize = labelFontSize)
             }
         }
     }
@@ -366,6 +410,7 @@ private fun NavItemLabel(
     iconColor: Color,
     selected: Boolean,
     compactSize: Boolean,
+    labelFontSize: TextUnit = 9.sp,
 ) {
     if (label == null || labelFraction <= 0f) return
     Spacer(modifier = Modifier.height((if (compactSize) 2.dp else NuvioTokens.Space.s3) * labelFraction))
@@ -377,13 +422,14 @@ private fun NavItemLabel(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = NuvioTokens.Type.labelXs,
+                fontSize = labelFontSize,
                 lineHeight = NuvioTokens.LineHeight.labelXs,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             ),
             color = iconColor,
             maxLines = 1,
-            overflow = TextOverflow.Clip,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
         )
     }
 }
@@ -396,6 +442,7 @@ private fun NavItemLabel(
 @Composable
 fun NuvioClassicNavigationBar(
     modifier: Modifier = Modifier,
+    sizeScale: Float = 1f,
     content: @Composable NuvioNavigationBarScope.() -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
@@ -411,13 +458,14 @@ fun NuvioClassicNavigationBar(
                 .padding(horizontal = NuvioTokens.Space.s4, vertical = nuvioBottomNavigationExtraVerticalPadding),
             horizontalArrangement = Arrangement.spacedBy(tokens.spacing.controlGap, Alignment.CenterHorizontally),
         ) {
-            NuvioClassicNavigationBarScopeImpl(this).content()
+            NuvioClassicNavigationBarScopeImpl(this, sizeScale).content()
         }
     }
 }
 
 private class NuvioClassicNavigationBarScopeImpl(
     private val rowScope: androidx.compose.foundation.layout.RowScope,
+    private val sizeScale: Float = 1f,
 ) : NuvioNavigationBarScope {
 
     @Composable
@@ -449,7 +497,7 @@ private class NuvioClassicNavigationBarScopeImpl(
                         onClick = onClick,
                     )
                     .padding(NuvioTokens.Space.s10)
-                    .size(tokens.components.navIconSize)
+                    .size(tokens.components.navIconSize * sizeScale)
                     .then(if (selected) Modifier.gradientMask(palette.accentBrush()) else Modifier),
                 imageVector = icon,
                 contentDescription = contentDescription,
@@ -487,7 +535,7 @@ private class NuvioClassicNavigationBarScopeImpl(
                         onClick = onClick,
                     )
                     .padding(NuvioTokens.Space.s10)
-                    .size(tokens.components.navIconSize)
+                    .size(tokens.components.navIconSize * sizeScale)
                     .then(if (selected) Modifier.gradientMask(palette.accentBrush()) else Modifier),
                 painter = painterResource(icon),
                 contentDescription = contentDescription,
