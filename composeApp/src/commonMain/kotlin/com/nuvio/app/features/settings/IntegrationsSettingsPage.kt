@@ -10,6 +10,8 @@ import nuvio.composeapp.generated.resources.settings_integrations_debrid_descrip
 import nuvio.composeapp.generated.resources.settings_integrations_section_title
 import nuvio.composeapp.generated.resources.settings_integrations_tmdb_description
 import nuvio.composeapp.generated.resources.compose_settings_page_usenet
+import nuvio.composeapp.generated.resources.compose_settings_page_ai_assistant
+import nuvio.composeapp.generated.resources.ai_settings_enable_description
 import nuvio.composeapp.generated.resources.settings_integrations_usenet_description
 import com.nuvio.app.features.usenet.UsenetRepository
 import org.jetbrains.compose.resources.stringResource
@@ -20,6 +22,7 @@ internal fun LazyListScope.integrationsContent(
     onMdbListClick: () -> Unit,
     onDebridClick: () -> Unit,
     onUsenetClick: () -> Unit,
+    onAiAssistantClick: () -> Unit = {},
 ) {
     item {
         SettingsSection(
@@ -27,6 +30,13 @@ internal fun LazyListScope.integrationsContent(
             isTablet = isTablet,
         ) {
             SettingsGroup(isTablet = isTablet) {
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.compose_settings_page_ai_assistant),
+                    description = stringResource(Res.string.ai_settings_enable_description),
+                    isTablet = isTablet,
+                    onClick = onAiAssistantClick,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(
                     title = stringResource(Res.string.compose_settings_page_tmdb_enrichment),
                     description = stringResource(Res.string.settings_integrations_tmdb_description),

@@ -116,6 +116,7 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         AddonRepository.initialize()
         WatchedRepository.ensureLoaded()
+        com.nuvio.app.features.watchprogress.WatchProgressRepository.ensureLoaded()
         SearchHistoryRepository.ensureLoaded()
     }
 
@@ -129,6 +130,37 @@ fun SearchScreen(
     val recentSearches by SearchHistoryRepository.uiState.collectAsStateWithLifecycle()
     val watchedUiState by WatchedRepository.uiState.collectAsStateWithLifecycle()
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
+    // Unified-identity links can be learned while Search is open or after
+    // returning from details/player (e.g. «ليل البنفسج» via Better Stream).
+    // Home/details already observe this revision; Search must too, otherwise
+    // watched checkmarks keep the alias snapshot from query time until a new
+    // search/restart. The revision is folded into lazy item keys below so
+    // cards recompute their badge immediately when identity changes.
+    val identityRevision by com.nuvio.app.features.watchprogress.VerifiedSeriesRoutes.revision
+        .collectAsStateWithLifecycle()
+    // Watched checkmarks must also refresh the moment watched/progress state
+    // changes (marking watched in details or the poster sheet, playback
+    // completion), not only when an identity link is learned. The badge
+    // inputs are captured by lazy section/row item lambdas, so fold a
+    // revision of every badge input into the lazy keys below; otherwise the
+    // already-composed cards keep the stale snapshot until a new search.
+    val progressUiState by com.nuvio.app.features.watchprogress.WatchProgressRepository.uiState
+        .collectAsStateWithLifecycle()
+    val badgeRevision = remember(
+        watchedUiState.watchedKeys,
+        fullyWatchedSeriesKeys,
+        progressUiState.entries,
+        identityRevision,
+    ) {
+        var hash = identityRevision
+        hash = 31 * hash + watchedUiState.watchedKeys.hashCode()
+        hash = 31 * hash + fullyWatchedSeriesKeys.hashCode()
+        hash = 31 * hash + progressUiState.entries
+            .filter { it.isEffectivelyCompleted }
+            .map { "${it.parentMetaType}:${it.parentMetaId}:${it.seasonNumber}:${it.episodeNumber}" }
+            .hashCode()
+        hash
+    }
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
@@ -327,6 +359,7 @@ fun SearchScreen(
                     },
                     watchedKeys = watchedUiState.watchedKeys,
                     fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                    identityRevision = badgeRevision,
                     onPosterClick = onPosterClick,
                     onPosterLongClick = onPosterLongClick,
                 )
@@ -378,7 +411,7 @@ fun SearchScreen(
                     else -> {
                         items(
                             items = uiState.sections.withDuplicateSafeLazyKeys { section -> section.key },
-                            key = { section -> section.lazyKey },
+                            key = { section -> "${section.lazyKey}:badges:$badgeRevision" },
                         ) { keyedSection ->
                             val section = keyedSection.value
                             HomeCatalogRowSection(

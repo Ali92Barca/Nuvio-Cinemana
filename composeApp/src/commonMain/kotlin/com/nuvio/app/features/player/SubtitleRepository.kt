@@ -1,5 +1,7 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.addons.AddonStorage
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +12,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_no_subtitles_found
 import org.jetbrains.compose.resources.getString
@@ -83,6 +90,33 @@ object SubtitleRepository {
         }
     }
 
+    /** External add-on subtitles progressively, excluding bundled Cinemana/CEE. */
+    fun externalAddonSubtitles(type: String, videoId: String): Flow<ExternalSubtitleBatch> =
+        channelFlow {
+            val bundledUrls = AddonStorage.bundledAddonUrls()
+            val requests = addonSubtitleRequests(type, videoId)
+                .filter { request ->
+                    request.addonId != CINEMANA_SUBTITLE_ADDON_ID &&
+                        request.addonId != CEE_SUBTITLE_ADDON_ID &&
+                        bundledUrls.none { bundled -> request.url.isBundledAddonUrl(bundled) }
+                }
+            if (requests.isEmpty()) {
+                send(ExternalSubtitleBatch(emptyList(), pendingAddons = 0, totalAddons = 0))
+                return@channelFlow
+            }
+            var pending = requests.size
+            val pendingLock = Mutex()
+            supervisorScope {
+                requests.forEach { request ->
+                    launch {
+                        val subtitles = loadAddonSubtitles(listOf(request))
+                        val remaining = pendingLock.withLock { --pending }
+                        send(ExternalSubtitleBatch(subtitles, remaining, requests.size))
+                    }
+                }
+            }
+        }
+
     fun clear() {
         activeFetchJob?.cancel()
         _loadingProgress.value = null
@@ -137,3 +171,16 @@ internal data class SubtitleLoadingProgress(
     val completed: Int = 0,
     val addonName: String? = null,
 )
+
+/**
+ * True when this subtitle request URL belongs to a bundled add-on manifest
+ * URL (the manifest itself or any resource under its base), regardless of
+ * the manifest id the bundled add-on reports.
+ */
+private fun String.isBundledAddonUrl(bundledManifestUrl: String): Boolean {
+    val bundled = bundledManifestUrl.trim().trimEnd('/')
+    if (bundled.isBlank()) return false
+    if (this == bundled) return true
+    val base = bundled.removeSuffix("/manifest.json")
+    return this == base || startsWith("$base/")
+}

@@ -37,6 +37,7 @@ data class PlayerSettingsUiState(
     val showLoadingOverlay: Boolean = true,
     val showPlayerLoadingStatus: Boolean = true,
     val pauseOverlayEnabled: Boolean = true,
+    val playerClockEndTimeEnabled: Boolean = false,
     val showParentalGuide: Boolean = true,
     val resizeMode: PlayerResizeMode = PlayerResizeMode.Fit,
     val holdToSpeedEnabled: Boolean = true,
@@ -53,6 +54,7 @@ data class PlayerSettingsUiState(
     val secondaryPreferredSubtitleLanguage: String? = null,
     val subtitleStyle: SubtitleStyleState = SubtitleStyleState.DEFAULT,
     val assSubtitleStyle: SubtitleStyleState = SubtitleStyleState.DEFAULT,
+    val providerSceneSkipEnabled: Boolean = true,
     val streamReuseLastLinkEnabled: Boolean = false,
     val streamReuseLastLinkCacheHours: Int = 24,
     val androidPlaybackEngine: AndroidPlaybackEngine = AndroidPlaybackEngine.ExoPlayer,
@@ -157,6 +159,7 @@ object PlayerSettingsRepository {
     private var showLoadingOverlay = true
     private var showPlayerLoadingStatus = true
     private var pauseOverlayEnabled = true
+    private var playerClockEndTimeEnabled = false
     private var showParentalGuide = true
     private var resizeMode = PlayerResizeMode.Fit
     private var holdToSpeedEnabled = true
@@ -173,6 +176,7 @@ object PlayerSettingsRepository {
     private var secondaryPreferredSubtitleLanguage: String? = null
     private var subtitleStyle = SubtitleStyleState.DEFAULT
     private var assSubtitleStyle = SubtitleStyleState.DEFAULT
+    private var providerSceneSkipEnabled = true
     private var streamReuseLastLinkEnabled = false
     private var streamReuseLastLinkCacheHours = 24
     private var androidPlaybackEngine = AndroidPlaybackEngine.ExoPlayer
@@ -264,6 +268,7 @@ object PlayerSettingsRepository {
         showLoadingOverlay = true
         showPlayerLoadingStatus = true
         pauseOverlayEnabled = true
+        playerClockEndTimeEnabled = false
         showParentalGuide = true
         resizeMode = PlayerResizeMode.Fit
         holdToSpeedEnabled = true
@@ -280,6 +285,7 @@ object PlayerSettingsRepository {
         secondaryPreferredSubtitleLanguage = null
         subtitleStyle = SubtitleStyleState.DEFAULT
         assSubtitleStyle = SubtitleStyleState.DEFAULT
+        providerSceneSkipEnabled = true
         streamReuseLastLinkEnabled = false
         streamReuseLastLinkCacheHours = 24
         androidPlaybackEngine = AndroidPlaybackEngine.ExoPlayer
@@ -365,6 +371,7 @@ object PlayerSettingsRepository {
         showLoadingOverlay = PlayerSettingsStorage.loadShowLoadingOverlay() ?: true
         showPlayerLoadingStatus = PlayerSettingsStorage.loadShowPlayerLoadingStatus() ?: true
         pauseOverlayEnabled = PlayerSettingsStorage.loadPauseOverlayEnabled() ?: true
+        playerClockEndTimeEnabled = PlayerSettingsStorage.loadPlayerClockEndTimeEnabled() ?: false
         showParentalGuide = PlayerSettingsStorage.loadShowParentalGuide() ?: true
         resizeMode = PlayerSettingsStorage.loadResizeMode()
             ?.let { runCatching { PlayerResizeMode.valueOf(it) }.getOrNull() }
@@ -418,6 +425,7 @@ object PlayerSettingsRepository {
             },
         )
         assSubtitleStyle = decodeAssSubtitleStyle(PlayerSettingsStorage.loadAssSubtitleStyle())
+        providerSceneSkipEnabled = PlayerSettingsStorage.loadProviderSceneSkipEnabled()
         streamReuseLastLinkEnabled = PlayerSettingsStorage.loadStreamReuseLastLinkEnabled() ?: false
         streamReuseLastLinkCacheHours = PlayerSettingsStorage.loadStreamReuseLastLinkCacheHours() ?: 24
         androidPlaybackEngine = PlayerSettingsStorage.loadAndroidPlaybackEngine()
@@ -586,6 +594,14 @@ object PlayerSettingsRepository {
         pauseOverlayEnabled = enabled
         publish()
         PlayerSettingsStorage.savePauseOverlayEnabled(enabled)
+    }
+
+    fun setPlayerClockEndTimeEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (playerClockEndTimeEnabled == enabled) return
+        playerClockEndTimeEnabled = enabled
+        publish()
+        PlayerSettingsStorage.savePlayerClockEndTimeEnabled(enabled)
     }
 
     fun setShowParentalGuide(enabled: Boolean) {
@@ -767,6 +783,14 @@ object PlayerSettingsRepository {
         assSubtitleStyle = normalized
         publish()
         PlayerSettingsStorage.saveAssSubtitleStyle(normalized.encodeAssStyle())
+    }
+
+    fun setProviderSceneSkipEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (providerSceneSkipEnabled == enabled) return
+        providerSceneSkipEnabled = enabled
+        PlayerSettingsStorage.saveProviderSceneSkipEnabled(enabled)
+        publish()
     }
 
     fun setStreamReuseLastLinkEnabled(enabled: Boolean) {
@@ -1463,6 +1487,7 @@ object PlayerSettingsRepository {
             showLoadingOverlay = showLoadingOverlay,
             showPlayerLoadingStatus = showPlayerLoadingStatus,
             pauseOverlayEnabled = pauseOverlayEnabled,
+            playerClockEndTimeEnabled = playerClockEndTimeEnabled,
             showParentalGuide = showParentalGuide,
             resizeMode = resizeMode,
             holdToSpeedEnabled = holdToSpeedEnabled,
@@ -1483,6 +1508,7 @@ object PlayerSettingsRepository {
                 useForcedSubtitles = subtitleStyle.useForcedSubtitles,
                 showOnlyPreferredLanguages = subtitleStyle.showOnlyPreferredLanguages,
             ),
+            providerSceneSkipEnabled = providerSceneSkipEnabled,
             streamReuseLastLinkEnabled = streamReuseLastLinkEnabled,
             streamReuseLastLinkCacheHours = streamReuseLastLinkCacheHours,
             androidPlaybackEngine = androidPlaybackEngine,

@@ -44,6 +44,21 @@ object ThemeSettingsRepository {
     private val _navBarGlowEnabled = MutableStateFlow(true)
     val navBarGlowEnabled: StateFlow<Boolean> = _navBarGlowEnabled.asStateFlow()
 
+    private val _friendsNavEnabled = MutableStateFlow(true)
+    val friendsNavEnabled: StateFlow<Boolean> = _friendsNavEnabled.asStateFlow()
+
+    private val _liveNavEnabled = MutableStateFlow(true)
+    val liveNavEnabled: StateFlow<Boolean> = _liveNavEnabled.asStateFlow()
+
+    private val _libraryNavEnabled = MutableStateFlow(true)
+    val libraryNavEnabled: StateFlow<Boolean> = _libraryNavEnabled.asStateFlow()
+
+    private val _downloadsNavEnabled = MutableStateFlow(true)
+    val downloadsNavEnabled: StateFlow<Boolean> = _downloadsNavEnabled.asStateFlow()
+
+    private val _navBarSize = MutableStateFlow(NavBarSize.MEDIUM)
+    val navBarSize: StateFlow<NavBarSize> = _navBarSize.asStateFlow()
+
     private var hasLoaded = false
     private var observesMembership = false
 
@@ -69,6 +84,11 @@ object ThemeSettingsRepository {
         NativeTabBridge.publishLiquidGlassEnabled(false)
         _selectedAppLanguage.value = AppLanguage.DEVICE
         _navBarGlowEnabled.value = true
+        _friendsNavEnabled.value = true
+        _liveNavEnabled.value = true
+        _libraryNavEnabled.value = true
+        _downloadsNavEnabled.value = true
+        _navBarSize.value = NavBarSize.MEDIUM
         _navBarStyle.value = NavBarStyle.ADAPTIVE
     }
 
@@ -86,10 +106,21 @@ object ThemeSettingsRepository {
         val liquidGlassEnabled = ThemeSettingsStorage.loadLiquidGlassNativeTabBarEnabled() ?: false
         _liquidGlassNativeTabBarEnabled.value = liquidGlassEnabled
         NativeTabBridge.publishLiquidGlassEnabled(liquidGlassEnabled)
-        val appLanguage = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
-        ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
+        val storedLanguage = ThemeSettingsStorage.loadSelectedAppLanguage()
+        val appLanguage = AppLanguage.fromCode(storedLanguage)
+        // Only apply an actual stored/adopted choice. Applying "device"
+        // when nothing is stored clears a per-app language set in system
+        // settings (Arabic reverted to English after the player).
+        if (storedLanguage != null) {
+            ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
+        }
         _selectedAppLanguage.value = appLanguage
         _navBarGlowEnabled.value = ThemeSettingsStorage.loadNavBarGlowEnabled() ?: true
+        _friendsNavEnabled.value = ThemeSettingsStorage.loadFriendsNavEnabled() ?: true
+        _liveNavEnabled.value = ThemeSettingsStorage.loadNavTabEnabled("live") ?: true
+        _libraryNavEnabled.value = ThemeSettingsStorage.loadNavTabEnabled("library") ?: true
+        _downloadsNavEnabled.value = ThemeSettingsStorage.loadNavTabEnabled("downloads") ?: true
+        _navBarSize.value = NavBarSize.fromKey(ThemeSettingsStorage.loadNavBarSize())
         _navBarStyle.value = NavBarStyle.fromKey(ThemeSettingsStorage.loadNavBarStyle())
     }
 
@@ -149,6 +180,41 @@ object ThemeSettingsRepository {
         if (_navBarGlowEnabled.value == enabled) return
         _navBarGlowEnabled.value = enabled
         ThemeSettingsStorage.saveNavBarGlowEnabled(enabled)
+    }
+
+    fun setFriendsNavEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (_friendsNavEnabled.value == enabled) return
+        _friendsNavEnabled.value = enabled
+        ThemeSettingsStorage.saveFriendsNavEnabled(enabled)
+    }
+
+    fun setLiveNavEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (_liveNavEnabled.value == enabled) return
+        _liveNavEnabled.value = enabled
+        ThemeSettingsStorage.saveNavTabEnabled("live", enabled)
+    }
+
+    fun setLibraryNavEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (_libraryNavEnabled.value == enabled) return
+        _libraryNavEnabled.value = enabled
+        ThemeSettingsStorage.saveNavTabEnabled("library", enabled)
+    }
+
+    fun setDownloadsNavEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (_downloadsNavEnabled.value == enabled) return
+        _downloadsNavEnabled.value = enabled
+        ThemeSettingsStorage.saveNavTabEnabled("downloads", enabled)
+    }
+
+    fun setNavBarSize(size: NavBarSize) {
+        ensureLoaded()
+        if (_navBarSize.value == size) return
+        _navBarSize.value = size
+        ThemeSettingsStorage.saveNavBarSize(size.key)
     }
 
     private fun observeMembership() {

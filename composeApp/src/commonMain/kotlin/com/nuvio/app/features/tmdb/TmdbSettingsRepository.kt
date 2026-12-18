@@ -14,7 +14,8 @@ object TmdbSettingsRepository {
     private var hasLoaded = false
 
     private var enabled = false
-    private var apiKey = ""
+    private var personalApiKey = ""
+    private val apiKey: String get() = personalApiKey.ifBlank { TmdbConfig.API_KEY }
     private var language = "en"
     private var useTrailers = true
     private var useArtwork = true
@@ -55,8 +56,8 @@ object TmdbSettingsRepository {
     fun setApiKey(value: String) {
         ensureLoaded()
         val normalized = value.trim()
-        if (apiKey == normalized) return
-        apiKey = normalized
+        if (personalApiKey == normalized) return
+        personalApiKey = normalized
         publish()
         TmdbSettingsStorage.saveApiKey(normalized)
         invalidateMetadata()
@@ -166,7 +167,7 @@ object TmdbSettingsRepository {
         val previousApiKey = apiKey
         hasLoaded = true
         enabled = TmdbSettingsStorage.loadEnabled() ?: false
-        apiKey = TmdbSettingsStorage.loadApiKey()?.trim().orEmpty()
+        personalApiKey = TmdbSettingsStorage.loadApiKey()?.trim().orEmpty()
         val storedLanguage = TmdbSettingsStorage.loadLanguage()
         language = if (storedLanguage == null) "en" else normalizeLanguage(storedLanguage)
         useTrailers = TmdbSettingsStorage.loadUseTrailers() ?: true
@@ -190,6 +191,7 @@ object TmdbSettingsRepository {
         _uiState.value = TmdbSettings(
             enabled = enabled,
             apiKey = apiKey,
+            personalApiKey = personalApiKey,
             language = language,
             useTrailers = useTrailers,
             useArtwork = useArtwork,

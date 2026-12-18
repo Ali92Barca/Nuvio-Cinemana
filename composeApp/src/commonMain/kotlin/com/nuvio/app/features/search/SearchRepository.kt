@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
@@ -70,6 +72,8 @@ object SearchRepository {
     val discoverUiState: StateFlow<DiscoverUiState> = _discoverUiState.asStateFlow()
 
     private var activeJob: Job? = null
+    private var availabilityJob: Job? = null
+    private val hiddenUnavailableCinemana = mutableSetOf<String>()
     private var activeDiscoverJob: Job? = null
     private var lastRequestKey: String? = null
     private var discoverSources: List<DiscoverCatalogOption> = emptyList()
@@ -152,6 +156,8 @@ object SearchRepository {
         lastRequestKey = requestKey
 
         activeJob?.cancel()
+        availabilityJob?.cancel()
+        hiddenUnavailableCinemana.clear()
         _uiState.value = SearchUiState(isLoading = true)
 
         activeJob = scope.launch {
@@ -193,8 +199,9 @@ object SearchRepository {
                     if (sections.isNotEmpty()) {
                         _uiState.value = SearchUiState(
                             isLoading = true,
-                            sections = sections,
+                            sections = filterHiddenUnavailable(sections),
                         )
+                        scheduleAvailabilityCheck(requestKey)
                     }
                 }
             } finally {
@@ -209,7 +216,7 @@ object SearchRepository {
 
             _uiState.value = SearchUiState(
                 isLoading = sections.isEmpty() && hasPendingAddonManifests,
-                sections = sections,
+                sections = filterHiddenUnavailable(sections),
                 emptyStateReason = when {
                     sections.isNotEmpty() -> null
                     hasPendingAddonManifests -> null
@@ -218,17 +225,77 @@ object SearchRepository {
                 },
                 errorMessage = if (allFailed) firstFailure else null,
             )
+            scheduleAvailabilityCheck(requestKey)
         }
+    }
+
+
+    private fun scheduleAvailabilityCheck(requestKey: String) {
+        availabilityJob?.cancel()
+        availabilityJob = scope.launch {
+            // Two passes: cee.buzz intermittently 502s, so a transient
+            // failure on the first pass must not leave the empty Cinemana
+            // row («مناعة») visible for the whole search session.
+            for (pass in 0..1) {
+            delay(if (pass == 0) 750 else 3_000)
+            if (lastRequestKey != requestKey) return@launch
+            val sections = _uiState.value.sections
+            val cinemana = sections
+                .filter { it.key.startsWith("org.nuvio.cinemana.builtin:") }
+                .flatMap { it.items }
+                .filter { it.id.startsWith("cinemana-series:") }
+            val cee = sections
+                .filter { it.key.startsWith("org.nuvio.cee:") }
+                .flatMap { it.items }
+                .filter { it.id.startsWith("cee:") }
+            if (cinemana.isEmpty() || cee.isEmpty()) continue
+            for (item in cinemana.distinctBy { it.id }) {
+                if (item.id in hiddenUnavailableCinemana) continue
+                val matches = cee.filter { SearchSeriesAvailability.sameSeries(item, it) }
+                    .distinctBy { it.id }
+                if (matches.size != 1 ||
+                    !SearchSeriesAvailability.shouldHide(item, matches.single())
+                ) continue
+                if (lastRequestKey != requestKey) return@launch
+                if (_uiState.value.sections.none { section ->
+                        section.key.startsWith("org.nuvio.cee:") &&
+                            section.items.any { it.id == matches.single().id }
+                    }
+                ) continue
+                hiddenUnavailableCinemana.add(item.id)
+                _uiState.update { current ->
+                    current.copy(sections = filterHiddenUnavailable(current.sections))
+                }
+            }
+            }
+        }
+    }
+
+    private fun filterHiddenUnavailable(
+        sections: List<HomeCatalogSection>,
+    ): List<HomeCatalogSection> {
+        if (hiddenUnavailableCinemana.isEmpty()) return sections
+        return sections.map { section ->
+            if (section.key.startsWith("org.nuvio.cinemana.builtin:")) {
+                section.copy(
+                    items = section.items.filterNot { it.id in hiddenUnavailableCinemana },
+                )
+            } else section
+        }.filter { it.items.isNotEmpty() }
     }
 
     fun clear() {
         activeJob?.cancel()
+        availabilityJob?.cancel()
+        hiddenUnavailableCinemana.clear()
         lastRequestKey = null
         _uiState.value = SearchUiState()
     }
 
     fun reset() {
         activeJob?.cancel()
+        availabilityJob?.cancel()
+        hiddenUnavailableCinemana.clear()
         activeDiscoverJob?.cancel()
         lastRequestKey = null
         discoverSources = emptyList()
@@ -407,6 +474,7 @@ object SearchRepository {
         if (current.selectedGenre == normalizedGenre) return
 
         _discoverUiState.value = current.copy(
+            extraSelections = current.extraSelections - "language",
             selectedGenre = normalizedGenre,
             items = emptyList(),
             isLoading = false,
@@ -418,6 +486,47 @@ object SearchRepository {
             reset = true,
             forceRefresh = false,
         )
+    }
+
+    suspend fun loadCinemanaDiscoverLanguages(key: String) {
+        if (_discoverUiState.value.cinemanaLanguagesKey == key) return
+        val languages = try {
+            val payload = com.nuvio.app.features.addons.httpGetText("https://cinemana.nuvio.invalid/languages/$key.json")
+            val json = kotlinx.serialization.json.Json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
+            json.orEmpty().mapNotNull { (id, value) ->
+                (value as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { id to it }
+            }.toMap()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val latest = _discoverUiState.value
+        if (latest.cinemanaLanguageKey() == key) {
+            _discoverUiState.value = latest.copy(cinemanaLanguagesKey = key, cinemanaLanguages = languages)
+        }
+    }
+
+    fun selectDiscoverExtra(name: String, value: String?) {
+        val state = _discoverUiState.value
+        val catalog = state.selectedCatalog ?: return
+        val options = state.providerExtraOptions()[name] ?: return
+        if (value != null && value !in options) return
+        val previous = state.extraSelections.takeIf { state.extraCatalogKey == catalog.key }.orEmpty()
+        val selected = when {
+            value == null -> previous - name
+            name == "year" -> {
+                val first = previous[name]?.toIntOrNull()
+                val second = value.toIntOrNull()
+                val year = if (first != null && second != null && first != second)
+                    "${minOf(first, second)},${maxOf(first, second)}" else value
+                previous - "sort" - "language" + (name to year)
+            }
+            else -> previous + (name to value)
+        }
+        if (previous == selected) return
+        _discoverUiState.value = state.copy(extraSelections = selected, extraCatalogKey = catalog.key)
+        loadDiscoverFeed(reset = true)
     }
 
     fun loadMoreDiscover() {
@@ -457,7 +566,13 @@ object SearchRepository {
             addon to manifest
         }.flatMap { (addon, manifest) ->
             manifest.catalogs
-                .filter { catalog -> catalog.supportsDiscover() }
+                .filter { catalog ->
+                    catalog.supportsDiscover() && when (manifest.id) {
+                        "org.nuvio.cinemana.builtin" -> catalog.id.startsWith("cinemana-discover-")
+                        "org.nuvio.cee" -> catalog.id.startsWith("cee-discover-")
+                        else -> true
+                    }
+                }
                 .map { catalog ->
                     val genreExtra = catalog.genreExtra()
                     DiscoverCatalogOption(
@@ -469,6 +584,9 @@ object SearchRepository {
                         catalogName = catalog.name,
                         genreOptions = genreExtra?.options.orEmpty(),
                         genreRequired = genreExtra?.isRequired == true,
+                        extraFilters = if (manifest.id in setOf("org.nuvio.cee", "org.nuvio.cinemana.builtin")) catalog.extra
+                            .filter { it.name in setOf("year", "sort") && it.options.isNotEmpty() }
+                            .associate { it.name to it.options } else emptyMap(),
                         supportsPagination = catalog.supportsPagination(),
                     )
                 }
@@ -511,11 +629,16 @@ object SearchRepository {
 
     private fun loadDiscoverFeed(
         reset: Boolean,
-        forceRefresh: Boolean,
+        forceRefresh: Boolean = false,
     ) {
         activeDiscoverJob?.cancel()
         val current = _discoverUiState.value
         val selectedCatalog = current.selectedCatalog ?: return
+        val extras = current.extraSelections.takeIf { current.extraCatalogKey == selectedCatalog.key }.orEmpty()
+            .filter { (name, value) ->
+                val options = current.providerExtraOptions()[name].orEmpty()
+                if (name == "year") value.split(',').all { it in options } else value in options
+            }
         val requestedSkip = if (reset) 0 else current.nextSkip ?: return
         val requestUrl = if (selectedCatalog.server != null) {
             selectedCatalog.key
@@ -527,6 +650,7 @@ object SearchRepository {
                 genre = current.selectedGenre,
                 search = null,
                 skip = requestedSkip.takeIf { it > 0 },
+                extras = extras,
             )
         }
 
@@ -558,6 +682,7 @@ object SearchRepository {
                         genre = current.selectedGenre,
                         skip = requestedSkip.takeIf { it > 0 },
                         forceRefresh = forceRefresh,
+                        extras = extras,
                     )
                 }.withUnreleasedFilter()
             }.fold(

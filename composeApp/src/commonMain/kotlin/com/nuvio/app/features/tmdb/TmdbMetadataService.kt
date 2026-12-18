@@ -52,6 +52,8 @@ object TmdbMetadataService {
     private val entityHeaderCache = mutableMapOf<String, TmdbEntityHeader>()
     private val entityRailCache = mutableMapOf<String, List<MetaPreview>>()
     private val backdropCache = linkedMapOf<String, String?>()
+    private val companyBrandingCache = mutableMapOf<String, TmdbCompanyBranding>()
+    private val watchProviderCache = mutableMapOf<String, TmdbWatchProviderAvailability>()
     private val backdropCacheMutex = Mutex()
     private val backdropRequests = Semaphore(4)
 
@@ -705,6 +707,12 @@ object TmdbMetadataService {
             ?: TmdbService.ensureTmdbId(fallbackItemId, tmdbType, fallbackImdbId = meta.imdbId)
             ?: return meta
 
+        val isBuiltin = meta.id.startsWith("cinemana") || meta.id.startsWith("cee:")
+        if (isBuiltin && tmdbType == "movie") {
+            com.nuvio.app.features.watchprogress.VerifiedMovieAliases.remember(
+                meta.id, meta.enrichmentImdbId, tmdbId.toIntOrNull(),
+            )
+        }
         val needsEpisodes = (
             settings.useEpisodes || settings.useSeasonPosters
         ) && tmdbType == "tv"
@@ -732,12 +740,38 @@ object TmdbMetadataService {
             enrichmentDeferred.await() to episodeDeferred?.await()
         }
 
-        return applyEnrichment(
+        val enriched = applyEnrichment(
             meta = meta,
             enrichment = enrichment,
             episodeMap = episodeMap.orEmpty(),
             settings = settings,
         )
+        return if (settings.useCollections) WikidataFranchiseLookup.apply(enriched, settings.language) {
+            fetch<FranchiseExternalIds>("$tmdbType/$tmdbId/external_ids")?.imdb
+        } else enriched
+    }
+
+    /**
+     * Exact episode still/title for a Trakt friend activity card, using the same
+     * cached TMDB season enrichment as episode lists. Respects the user's TMDB
+     * settings; returns null when TMDB is off or has no key.
+     */
+    internal suspend fun fetchFriendEpisodeEnrichment(
+        tmdbId: String?,
+        fallbackId: String,
+        season: Int,
+        episode: Int,
+    ): TmdbEpisodeEnrichment? {
+        val settings = TmdbSettingsRepository.snapshot()
+        if (!settings.enabled || settings.apiKey.isBlank() || !settings.useEpisodes) return null
+        val resolvedId = tmdbId?.takeIf { it.isNotBlank() }
+            ?: TmdbService.ensureTmdbId(fallbackId, "tv")
+            ?: return null
+        return fetchEpisodeEnrichment(
+            tmdbId = resolvedId,
+            seasonNumbers = listOf(season),
+            language = settings.language,
+        )[season to episode]
     }
 
     suspend fun fetchStandaloneMeta(
@@ -759,12 +793,76 @@ object TmdbMetadataService {
             settings = settings,
         ) ?: return null
 
-        return buildStandaloneMeta(
+        val standalone = buildStandaloneMeta(
             type = type,
             id = id,
             tmdbId = tmdbId,
             enrichment = enrichment,
         )
+        return if (settings.useCollections) WikidataFranchiseLookup.apply(standalone, settings.language) {
+            fetch<FranchiseExternalIds>("$tmdbType/$tmdbId/external_ids")?.imdb
+        } else standalone
+    }
+
+    internal fun buildWatchProviderLogoUrl(path: String?): String? = buildImageUrl(path, "w92")
+
+    // Restored from Test 8 for the cinematic detail header.
+    suspend fun fetchCompanyBranding(
+        meta: MetaDetails,
+        fallbackItemId: String,
+    ): TmdbCompanyBranding? = withContext(Dispatchers.Default) {
+        val settings = TmdbSettingsRepository.snapshot()
+        if (!settings.enabled || settings.apiKey.isBlank() && settings.personalApiKey.isBlank()) return@withContext null
+        val mediaType = normalizeMetaType(meta.type)
+        val tmdbId = TmdbService.ensureTmdbId(meta.id, mediaType)
+            ?: TmdbService.ensureTmdbId(fallbackItemId, mediaType)
+            ?: return@withContext null
+        val language = normalizeTmdbLanguage(settings.language)
+        val cacheKey = "$mediaType:$tmdbId:$language"
+        companyBrandingCache[cacheKey]?.let { return@withContext it }
+        val details = fetch<TmdbDetailsResponse>(
+            endpoint = "$mediaType/$tmdbId",
+            query = mapOf("language" to language),
+        ) ?: return@withContext null
+        val branding = TmdbCompanyBranding(
+            productionCompanies = details.productionCompanies.mapNotNull { it.toMetaCompany() },
+            networks = details.networks.mapNotNull { it.toMetaCompany() },
+        )
+        companyBrandingCache[cacheKey] = branding
+        branding.takeIf { it.productionCompanies.isNotEmpty() || it.networks.isNotEmpty() }
+    }
+
+    suspend fun fetchWatchProviders(
+        meta: MetaDetails,
+        fallbackItemId: String,
+    ): TmdbWatchProviderAvailability? = withContext(Dispatchers.Default) {
+        val settings = TmdbSettingsRepository.snapshot()
+        if (!settings.enabled || settings.apiKey.isBlank() && settings.personalApiKey.isBlank()) return@withContext null
+        val mediaType = normalizeMetaType(meta.type)
+        val tmdbId = TmdbService.ensureTmdbId(meta.id, mediaType)
+            ?: TmdbService.ensureTmdbId(fallbackItemId, mediaType)
+            ?: return@withContext null
+        val region = resolveTmdbWatchProviderRegion(
+            languageCodes = emptyList(),
+            fallbackLanguage = settings.language,
+        )
+        val cacheKey = "$mediaType:$tmdbId:$region"
+        watchProviderCache[cacheKey]?.let { return@withContext it }
+        val response = fetch<TmdbWatchProviderResponse>(
+            endpoint = "$mediaType/$tmdbId/watch/providers",
+        ) ?: return@withContext null
+        val regional = response.results[region] ?: return@withContext null
+        val availability = TmdbWatchProviderAvailability(
+            region = region,
+            providers = mergeStreamingWatchProviders(
+                flatrate = regional.flatrate.map(TmdbWatchProviderDto::toWatchProvider),
+                free = regional.free.map(TmdbWatchProviderDto::toWatchProvider),
+                ads = regional.ads.map(TmdbWatchProviderDto::toWatchProvider),
+            ),
+            attributionUrl = regional.link?.trim()?.takeIf(String::isNotBlank),
+        )
+        watchProviderCache[cacheKey] = availability
+        availability
     }
 
     internal fun buildStandaloneMeta(
@@ -1416,6 +1514,59 @@ object TmdbMetadataService {
     }
 }
 
+data class TmdbCompanyBranding(
+    val productionCompanies: List<MetaCompany>,
+    val networks: List<MetaCompany>,
+)
+
+data class TmdbWatchProviderAvailability(
+    val region: String,
+    val providers: List<TmdbWatchProvider>,
+    val attributionUrl: String?,
+)
+
+data class TmdbWatchProvider(
+    val id: Int,
+    val name: String,
+    val logo: String?,
+    val displayPriority: Int,
+)
+
+internal fun mergeStreamingWatchProviders(
+    flatrate: List<TmdbWatchProvider>,
+    free: List<TmdbWatchProvider>,
+    ads: List<TmdbWatchProvider>,
+): List<TmdbWatchProvider> = (flatrate + free + ads)
+    .distinctBy(TmdbWatchProvider::id)
+    .sortedWith(compareBy(TmdbWatchProvider::displayPriority, TmdbWatchProvider::name))
+
+internal fun resolveTmdbWatchProviderRegion(
+    languageCodes: List<String>,
+    fallbackLanguage: String?,
+): String {
+    val normalized = (languageCodes + listOfNotNull(fallbackLanguage))
+        .map(::normalizeTmdbLanguage)
+    return normalized.firstNotNullOfOrNull { language ->
+        language.substringAfter("-", "").uppercase().takeIf { it.length == 2 }
+            ?: watchProviderDefaultRegions[language.substringBefore("-")]
+    } ?: "US"
+}
+
+private val watchProviderDefaultRegions = mapOf(
+    "ar" to "SA",
+    "de" to "DE",
+    "en" to "US",
+    "es" to "ES",
+    "fr" to "FR",
+    "it" to "IT",
+    "ja" to "JP",
+    "ko" to "KR",
+    "pt" to "BR",
+    "ru" to "RU",
+    "tr" to "TR",
+    "zh" to "CN",
+)
+
 internal data class TmdbEnrichment(
     val originalTitle: String? = null,
     val localizedTitle: String?,
@@ -2043,6 +2194,37 @@ private data class TmdbCompany(
     val name: String? = null,
     @SerialName("logo_path") val logoPath: String? = null,
 )
+
+@Serializable
+private data class TmdbWatchProviderResponse(
+    val results: Map<String, TmdbWatchProviderRegion> = emptyMap(),
+)
+
+@Serializable
+private data class TmdbWatchProviderRegion(
+    val link: String? = null,
+    val flatrate: List<TmdbWatchProviderDto> = emptyList(),
+    val free: List<TmdbWatchProviderDto> = emptyList(),
+    val ads: List<TmdbWatchProviderDto> = emptyList(),
+)
+
+@Serializable
+private data class TmdbWatchProviderDto(
+    @SerialName("provider_id") val providerId: Int,
+    @SerialName("provider_name") val providerName: String,
+    @SerialName("logo_path") val logoPath: String? = null,
+    @SerialName("display_priority") val displayPriority: Int = Int.MAX_VALUE,
+) {
+    fun toWatchProvider(): TmdbWatchProvider = TmdbWatchProvider(
+        id = providerId,
+        name = providerName.trim(),
+        logo = TmdbMetadataService.buildWatchProviderLogoUrl(logoPath),
+        displayPriority = displayPriority,
+    )
+}
+
+@Serializable
+private data class FranchiseExternalIds(@SerialName("imdb_id") val imdb: String? = null)
 
 @Serializable
 private data class TmdbCollectionRef(

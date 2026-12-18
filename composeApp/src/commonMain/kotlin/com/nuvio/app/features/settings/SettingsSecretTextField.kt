@@ -18,6 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,6 +38,7 @@ internal fun SettingsSecretTextField(
     label: String,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
+    revealLastCharacters: Int? = null,
     enabled: Boolean = true,
     shape: Shape = OutlinedTextFieldDefaults.shape,
     colors: TextFieldColors = OutlinedTextFieldDefaults.colors(
@@ -59,7 +63,15 @@ internal fun SettingsSecretTextField(
         shape = shape,
         label = { Text(label) },
         visualTransformation = if (visible) {
-            VisualTransformation.None
+            revealLastCharacters?.let { count ->
+                VisualTransformation { text ->
+                    val hiddenCount = (text.length - count).coerceAtLeast(0)
+                    TransformedText(
+                        AnnotatedString("*".repeat(hiddenCount) + text.text.drop(hiddenCount)),
+                        OffsetMapping.Identity,
+                    )
+                }
+            } ?: VisualTransformation.None
         } else {
             PasswordVisualTransformation()
         },

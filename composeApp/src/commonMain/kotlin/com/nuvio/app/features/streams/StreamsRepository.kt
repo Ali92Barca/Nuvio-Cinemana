@@ -37,6 +37,7 @@ object StreamsRepository {
 
     private var activeJob: Job? = null
     private var activeRequestKey: String? = null
+    private var activeContentRequestKey: String? = null
     private var deferredBadges: DeferredStreamBadges? = null
 
     init {
@@ -73,6 +74,24 @@ object StreamsRepository {
         )
     }
 
+    /**
+     * Background stream prefetch (Enhanced setting): fetches streams for the
+     * details page's primary target ahead of Play. Uses manual-selection
+     * semantics so it never triggers the direct auto-play flow, and the
+     * manual picker reuses the prefetched result instead of refetching.
+     */
+    fun prefetch(type: String, videoId: String, parentMetaId: String? = null, season: Int? = null, episode: Int? = null) {
+        load(
+            type = type,
+            videoId = videoId,
+            parentMetaId = parentMetaId,
+            season = season,
+            episode = episode,
+            manualSelection = true,
+            forceRefresh = false,
+        )
+    }
+
     fun reload(type: String, videoId: String, parentMetaId: String? = null, season: Int? = null, episode: Int? = null, manualSelection: Boolean = false) {
         PluginRepository.setLocalPluginSearchPaused(false)
         load(
@@ -100,8 +119,31 @@ object StreamsRepository {
             episode = episode,
             manualSelection = manualSelection,
         )
+        val contentRequestKey = "$type::$videoId::$season::$episode::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
         val requestKey = "$requestToken::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
         val currentState = _uiState.value
+        if (
+            !forceRefresh &&
+            manualSelection &&
+            activeRequestKey != requestKey &&
+            activeContentRequestKey == contentRequestKey &&
+            (currentState.groups.isNotEmpty() || currentState.emptyStateReason != null || currentState.isAnyLoading)
+        ) {
+            log.d { "Reusing prefetched streams for manual picker type=$type id=$videoId" }
+            activeRequestKey = requestKey
+            _uiState.update {
+                it.copy(
+                    requestToken = requestToken,
+                    autoPlayStream = null,
+                    autoPlayCandidates = emptyList(),
+                    isDirectAutoPlayFlow = false,
+                    showDirectAutoPlayOverlay = false,
+                    overlayMessage = null,
+                )
+            }
+            deferredBadges?.resume()
+            return
+        }
         if (
             !forceRefresh &&
             activeRequestKey == requestKey &&
@@ -114,6 +156,7 @@ object StreamsRepository {
         }
 
         activeRequestKey = requestKey
+        activeContentRequestKey = contentRequestKey
         activeJob?.cancel()
         deferredBadges?.cancel()
         deferredBadges = null
@@ -393,7 +436,8 @@ object StreamsRepository {
                 }
             }
 
-            fun presentStreamGroup(group: AddonStreamGroup): AddonStreamGroup {
+            fun presentStreamGroup(rawGroup: AddonStreamGroup): AddonStreamGroup {
+                val group = rawGroup.filterIncompatibleUzakSehirDub(type, parentMetaId, videoId)
                 // Results held from earlier predate releases tried since: label and arrange them again.
                 val arrangedGroup = UsenetPlayback.arrangeOutcomes(group)
                 val badgeGroup = badges.present(arrangedGroup) { stream ->
@@ -559,6 +603,163 @@ object StreamsRepository {
         }
     }
 
+    /**
+     * Fetches stream groups for one title/episode without touching the streams
+     * screen state. Used by batch/pending download source resolution; reuses the
+     * same search sessions (addons, plugins, servers, built-in Usenet) as Play.
+     * [onGroups] receives a snapshot whenever a provider answers.
+     */
+    internal suspend fun fetchSourceGroups(
+        type: String,
+        videoId: String,
+        parentMetaId: String? = null,
+        season: Int? = null,
+        episode: Int? = null,
+        onGroups: suspend (List<AddonStreamGroup>) -> Unit = {},
+    ): List<AddonStreamGroup> {
+        val embeddedStreams = MetaDetailsRepository.findEmbeddedStreams(videoId)
+        if (embeddedStreams.isNotEmpty()) {
+            val group = AddonStreamGroup(
+                addonName = embeddedStreams.first().addonName,
+                addonId = "embedded",
+                streams = embeddedStreams,
+                isLoading = false,
+            )
+            onGroups(listOf(group))
+            return listOf(group)
+        }
+
+        val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
+            PluginRepository.initialize()
+            PluginRepository.uiState.value
+        } else {
+            PluginsUiState(pluginsEnabled = false)
+        }
+        val debridSettings = DebridSettingsRepository.snapshot()
+        val isNativeServerRequest = ServerStreams.isNativeRequest(videoId)
+        val serverSources = ServerStreams.sources(type, videoId, season, episode, false, debridSettings)
+        val installedAddons = if (isNativeServerRequest) {
+            emptyList()
+        } else {
+            AddonRepository.uiState.value.addons.enabledAddons()
+        }
+        val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled && !isNativeServerRequest) {
+            PluginRepository.getEnabledScrapersForType(type)
+        } else {
+            emptyList()
+        }
+        val pluginProviderGroups = pluginScrapers.toPluginProviderGroups(
+            repositories = pluginUiState.repositories,
+            groupByRepository = pluginUiState.groupStreamsByRepository,
+        )
+        val usenetSource = if (isNativeServerRequest) {
+            null
+        } else {
+            UsenetStreamSource.create(type, videoId, season, episode, parentMetaId)
+        }
+        val streamAddons = installedAddons.mapNotNull { addon ->
+            val manifest = addon.manifest ?: return@mapNotNull null
+            if (!manifest.supportsStream(type, videoId)) return@mapNotNull null
+            InstalledStreamAddonTarget(
+                addonName = addon.displayTitle.ifBlank { manifest.name },
+                addonId = addon.streamAddonInstanceId(manifest.id),
+                manifest = manifest,
+                manifestUrl = addon.manifestUrl,
+            )
+        }
+        if (streamAddons.isEmpty() && pluginProviderGroups.isEmpty() &&
+            serverSources.isEmpty() && usenetSource == null
+        ) {
+            onGroups(emptyList())
+            return emptyList()
+        }
+
+        val targets = StreamSearchTargets(
+            type = type,
+            videoId = videoId,
+            season = season,
+            episode = episode,
+            streamAddons = streamAddons,
+            serverSources = serverSources,
+            pluginProviderGroups = pluginProviderGroups,
+            usenetSource = usenetSource,
+        )
+        var groups: List<AddonStreamGroup> =
+            streamAddons.map { addon ->
+                AddonStreamGroup(addon.addonName, addon.addonId, emptyList(), isLoading = true)
+            } + pluginProviderGroups.map { providerGroup ->
+                AddonStreamGroup(providerGroup.addonName, providerGroup.addonId, emptyList(), isLoading = true)
+            } + serverSources.map { it.loadingGroup() } + listOfNotNull(usenetSource?.loadingGroup())
+        onGroups(groups)
+
+        val pluginRemainingByAddonId = pluginProviderGroups
+            .associate { it.addonId to it.scrapers.size }
+            .toMutableMap()
+        val pluginFirstErrorByAddonId = mutableMapOf<String, String>()
+
+        fun present(rawGroup: AddonStreamGroup): AddonStreamGroup {
+            val arranged = UsenetPlayback.arrangeOutcomes(
+                rawGroup.filterIncompatibleUzakSehirDub(type, parentMetaId, videoId),
+            )
+            return DebridStreamPresentation.apply(
+                groups = listOf(arranged),
+                settings = debridSettings,
+            ).firstOrNull() ?: arranged
+        }
+
+        StreamSearchSessions.search(
+            profileId = ProfileRepository.activeProfileId,
+            targets = targets,
+            forceRefresh = false,
+        ).collect { completion ->
+            when (completion) {
+                is StreamLoadCompletion.Addon -> {
+                    val presented = present(completion.group)
+                    groups = if (groups.any { it.addonId == presented.addonId }) {
+                        groups.map { if (it.addonId == presented.addonId) presented else it }
+                    } else {
+                        groups + presented
+                    }
+                }
+
+                is StreamLoadCompletion.PluginScraper -> {
+                    val remaining = ((pluginRemainingByAddonId[completion.addonId] ?: 1) - 1)
+                        .coerceAtLeast(0)
+                    pluginRemainingByAddonId[completion.addonId] = remaining
+                    if (!completion.error.isNullOrBlank() &&
+                        pluginFirstErrorByAddonId[completion.addonId].isNullOrBlank()
+                    ) {
+                        pluginFirstErrorByAddonId[completion.addonId] = completion.error
+                    }
+                    groups = groups.map { group ->
+                        if (group.addonId != completion.addonId) {
+                            group
+                        } else {
+                            val merged = if (completion.streams.isEmpty()) {
+                                group.streams
+                            } else {
+                                (group.streams + completion.streams).sortedForGroupedDisplay()
+                            }
+                            group.copy(
+                                streams = merged,
+                                isLoading = remaining > 0,
+                                error = if (merged.isEmpty() && remaining == 0) {
+                                    pluginFirstErrorByAddonId[completion.addonId]
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            onGroups(groups)
+        }
+        groups = groups.map { if (it.isLoading) it.copy(isLoading = false) else it }
+        onGroups(groups)
+        return groups
+    }
+
     fun selectFilter(addonId: String?) {
         _uiState.update { it.copy(selectedFilter = addonId) }
     }
@@ -629,6 +830,7 @@ object StreamsRepository {
         deferredBadges?.cancel()
         deferredBadges = null
         activeRequestKey = null
+        activeContentRequestKey = null
         _uiState.value = StreamsUiState()
     }
 

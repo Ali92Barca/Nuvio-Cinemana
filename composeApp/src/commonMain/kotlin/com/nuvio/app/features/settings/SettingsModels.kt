@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VideoSettings
 import androidx.compose.material.icons.filled.ViewModule
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -43,6 +44,7 @@ internal enum class SettingsCategory(
     You(Res.string.settings_group_you, Icons.Default.Person),
     Look(Res.string.settings_group_look, Icons.Default.Palette),
     Watch(Res.string.settings_group_watch, Icons.Rounded.PlayArrow),
+    Enhanced(Res.string.settings_nuvio_enhanced_category, Icons.Rounded.AutoAwesome),
     Services(Res.string.settings_group_services, Icons.Default.Link),
     System(Res.string.settings_group_system, Icons.Rounded.Settings),
 }
@@ -71,6 +73,16 @@ internal enum class SettingsPage(
         titleRes = Res.string.compose_settings_page_account,
         category = SettingsCategory.You,
         parentPage = Root,
+    ),
+    Profile(
+        titleRes = Res.string.compose_settings_page_profile,
+        category = SettingsCategory.You,
+        parentPage = Root,
+    ),
+    FavoriteActors(
+        titleRes = Res.string.profile_insights_favorite_people_title,
+        category = SettingsCategory.You,
+        parentPage = Profile,
     ),
     SupportersContributors(
         titleRes = Res.string.compose_settings_page_supporters_contributors,
@@ -157,6 +169,11 @@ internal enum class SettingsPage(
         category = SettingsCategory.System,
         parentPage = Root,
     ),
+    NuvioEnhanced(
+        titleRes = Res.string.settings_nuvio_enhanced_title,
+        category = SettingsCategory.Enhanced,
+        parentPage = Root,
+    ),
     ContinueWatching(
         titleRes = Res.string.compose_settings_page_continue_watching,
         category = SettingsCategory.Look,
@@ -211,6 +228,11 @@ internal enum class SettingsPage(
         titleRes = Res.string.compose_settings_page_integrations,
         category = SettingsCategory.Services,
         parentPage = Root,
+    ),
+    AiAssistant(
+        titleRes = Res.string.compose_settings_page_ai_assistant,
+        category = SettingsCategory.Services,
+        parentPage = Integrations,
     ),
     TmdbEnrichment(
         titleRes = Res.string.compose_settings_page_tmdb_enrichment,
@@ -270,6 +292,9 @@ internal val SettingsPage.icon: ImageVector
     get() = when (this) {
         SettingsPage.Root -> Icons.Rounded.Settings
         SettingsPage.Account -> Icons.Default.Person
+        SettingsPage.Profile -> Icons.Default.Person
+        SettingsPage.FavoriteActors -> Icons.Default.Favorite
+        SettingsPage.AiAssistant -> Icons.Rounded.AutoAwesome
         SettingsPage.SupportersContributors -> Icons.Default.Favorite
         SettingsPage.LicensesAttributions -> Icons.Default.Info
         SettingsPage.Playback -> Icons.Rounded.PlayArrow
@@ -279,6 +304,7 @@ internal val SettingsPage.icon: ImageVector
         SettingsPage.Streams -> Icons.AutoMirrored.Filled.ViewList
         SettingsPage.Advanced -> Icons.Default.Build
         SettingsPage.Notifications -> Icons.Rounded.Notifications
+        SettingsPage.NuvioEnhanced -> Icons.Rounded.AutoAwesome
         SettingsPage.ContinueWatching -> Icons.Default.History
         SettingsPage.PosterCustomization -> Icons.Default.RoundedCorner
         SettingsPage.ContentDiscovery -> Icons.Default.Explore

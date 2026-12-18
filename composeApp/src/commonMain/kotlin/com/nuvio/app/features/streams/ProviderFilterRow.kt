@@ -8,7 +8,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +57,10 @@ internal fun ProviderFilterRow(
     groups: List<AddonStreamGroup>,
     selectedFilter: String?,
     onFilterSelected: (String?) -> Unit,
+    pinnedSourceIds: List<String> = emptyList(),
+    sourcePinningEnabled: Boolean = false,
+    onSourcePinRequested: (AddonStreamGroup) -> Unit = {},
+    onSourceUnpinRequested: (AddonStreamGroup) -> Unit = {},
     onRefresh: (() -> Unit)? = null,
     isRefreshing: Boolean = groups.any { it.isLoading },
     modifier: Modifier = Modifier,
@@ -63,10 +70,21 @@ internal fun ProviderFilterRow(
         RefreshChip(isLoading = isLoading, onClick = onClick)
     },
     filterChip: @Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit = { group, isSelected, onClick ->
+        val isPinned = group != null && group.addonId in pinnedSourceIds
         FilterChip(
             label = group?.addonName ?: stringResource(Res.string.collections_tab_all),
             isSelected = isSelected,
+            isPinned = isPinned,
             onClick = onClick,
+            onLongClick = if (group != null && sourcePinningEnabled) {
+                if (isPinned) {
+                    { onSourceUnpinRequested(group) }
+                } else {
+                    { onSourcePinRequested(group) }
+                }
+            } else {
+                null
+            },
         )
     },
 ) {
@@ -137,13 +155,16 @@ private fun RefreshChip(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun FilterChip(
     label: String? = null,
     icon: ImageVector? = null,
     contentDescription: String? = null,
     iconModifier: Modifier = Modifier,
     isSelected: Boolean,
+    isPinned: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -179,10 +200,11 @@ private fun FilterChip(
             .height(36.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(containerColor)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
+                onLongClick = onLongClick,
             )
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
@@ -191,6 +213,14 @@ private fun FilterChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (isPinned) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
             if (icon != null) {
                 Icon(
                     imageVector = icon,
@@ -204,8 +234,9 @@ private fun FilterChip(
                     text = label,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontWeight = if (isSelected || isPinned) FontWeight.Bold else FontWeight.SemiBold,
                         letterSpacing = 0.1.sp,
+                        textDecoration = if (isPinned) TextDecoration.Underline else TextDecoration.None,
                     ),
                     color = contentColor,
                     maxLines = 1,

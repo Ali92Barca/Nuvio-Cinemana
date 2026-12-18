@@ -1389,6 +1389,13 @@ private fun DebridDeviceAuthDialog(
         }
     }
 
+    LaunchedEffect(session?.userCode) {
+        session?.userCode?.takeIf(String::isNotBlank)?.let { code ->
+            clipboardManager.setText(AnnotatedString(code))
+            statusMessage = codeCopiedMessage
+        }
+    }
+
     LaunchedEffect(session?.deviceCode, restartNonce, isConnected) {
         if (isConnected) return@LaunchedEffect
         val activeSession = session ?: return@LaunchedEffect

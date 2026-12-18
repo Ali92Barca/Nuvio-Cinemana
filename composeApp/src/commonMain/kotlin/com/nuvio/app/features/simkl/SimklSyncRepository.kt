@@ -2,6 +2,7 @@ package com.nuvio.app.features.simkl
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.tracking.TrackingListStatus
 import com.nuvio.app.features.tracking.TrackingMediaReference
 import com.nuvio.app.features.tracking.TrackingProfileStore
 import com.nuvio.app.features.tracking.TrackingProviderId
@@ -368,6 +369,34 @@ object SimklSyncRepository : TrackingProfileStore {
             true
         }
         if (!committed) refreshAsync(TrackingRefreshIntent.INVALIDATED, SimklRefreshOrigin.MUTATION)
+    }
+
+    /**
+     * Applies an editor metadata save (status/score/memo) onto the matching snapshot entry
+     * in place. Only those three fields change: seasons, progress, dates and every other
+     * stored field are preserved, and a missing entry is left to the refresh that follows
+     * rather than fabricating a partial row.
+     */
+    internal suspend fun commitEntryMetadata(
+        media: TrackingMediaReference,
+        status: TrackingListStatus,
+        score: Int?,
+        memo: SimklMemo,
+    ) {
+        ensureLoaded()
+        val generation = profileGeneration
+        val profileId = ProfileRepository.activeProfileId
+        snapshotMutex.withLock {
+            if (generation != profileGeneration || profileId != ProfileRepository.activeProfileId) {
+                return@withLock
+            }
+            val current = _state.value
+            val snapshot = current.snapshot.withEntryMetadata(media, status, score, memo)
+                ?: return@withLock
+            if (snapshot == current.snapshot) return@withLock
+            SimklSyncStorage.savePayload(json.encodeToString(snapshot))
+            _state.value = current.copy(snapshot = snapshot)
+        }
     }
 
     override fun onProfileChanged() {

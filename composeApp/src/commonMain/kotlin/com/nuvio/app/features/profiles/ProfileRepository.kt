@@ -28,6 +28,7 @@ import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.search.SearchHistoryRepository
 import com.nuvio.app.features.search.SearchRepository
 import com.nuvio.app.features.servers.ServerRepository
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsRepository
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
@@ -137,16 +138,30 @@ object ProfileRepository {
         }
         return try {
             val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profiles")
-            val profiles = result.decodeList<NuvioProfile>().sortedBy { it.profileIndex }
-            if (AuthRepository.state.value != authState) return null
-            _state.value = _state.value.copy(
-                profiles = profiles,
-                isLoaded = true,
-                activeProfile = profiles.find { it.profileIndex == activeProfileIndex }
-                    ?: profiles.firstOrNull(),
+            val profiles = mergeProfilePictures(
+                result.decodeList<NuvioProfile>().sortedBy { it.profileIndex },
+                _state.value.profiles,
             )
-            if (_state.value.activeProfile != null) {
-                activeProfileIndex = _state.value.activeProfile!!.profileIndex
+            if (AuthRepository.state.value != authState) return null
+            // Sync must never switch the user's selected profile: keep
+            // the preserved index (and a stale copy if this refresh
+            // transiently omits it) instead of falling back to first.
+            val preservedIndex = activeProfileIndex
+            val resolvedActive = resolveActiveProfile(
+                profiles = profiles,
+                preservedIndex = preservedIndex,
+                hasEverSelectedProfile = _state.value.hasEverSelectedProfile,
+                previousActive = _state.value.activeProfile,
+            )
+            _state.value = _state.value.copy(
+                profiles = if (profiles.isEmpty()) _state.value.profiles else profiles,
+                isLoaded = true,
+                activeProfile = resolvedActive ?: _state.value.activeProfile,
+            )
+            if (resolvedActive != null &&
+                profiles.any { it.profileIndex == resolvedActive.profileIndex }
+            ) {
+                activeProfileIndex = resolvedActive.profileIndex
             }
             persist()
             profiles
@@ -201,6 +216,7 @@ object ProfileRepository {
         P2pSettingsRepository.onProfileChanged()
         UsenetRepository.onProfileChanged()
         HomeCatalogSettingsRepository.onProfileChanged()
+        NuvioEnhancedSettingsRepository.onProfileChanged()
         HomeRepository.clear()
         MetaScreenSettingsRepository.onProfileChanged()
         com.nuvio.app.features.shuffle.EpisodeShuffleRepository.onProfileChanged()
@@ -331,6 +347,7 @@ object ProfileRepository {
     }
 
     suspend fun deleteProfile(profileIndex: Int) {
+        com.nuvio.app.features.bingers.BingersPlatform.removeProfile(profileIndex)
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
             ProfilePinCacheStorage.removePayload(profileIndex)
@@ -468,13 +485,21 @@ object ProfileRepository {
                 usesPrimaryPlugins = p.usesPrimaryPlugins,
             )
         }.sortedBy { it.profileIndex }
+        val resolvedActive = resolveActiveProfile(
+            profiles = profiles,
+            preservedIndex = activeProfileIndex,
+            hasEverSelectedProfile = _state.value.hasEverSelectedProfile,
+            previousActive = _state.value.activeProfile,
+        )
         _state.value = _state.value.copy(
             profiles = profiles,
             isLoaded = true,
-            activeProfile = profiles.find { it.profileIndex == activeProfileIndex } ?: profiles.firstOrNull(),
+            activeProfile = resolvedActive,
         )
-        if (_state.value.activeProfile != null) {
-            activeProfileIndex = _state.value.activeProfile!!.profileIndex
+        if (resolvedActive != null &&
+            profiles.any { it.profileIndex == resolvedActive.profileIndex }
+        ) {
+            activeProfileIndex = resolvedActive.profileIndex
         }
         syncPinCache(profiles)
         persist()
@@ -490,16 +515,32 @@ object ProfileRepository {
     }
 
     private fun applyStoredPayload(stored: StoredProfilePayload) {
-        val profiles = stored.profiles.sortedBy { it.profileIndex }
-        activeProfileIndex = stored.activeProfileIndex
+        val profiles = stored.profiles.map { it.withLegacyBackground() }.sortedBy { it.profileIndex }
+        // Startup restore must not overwrite a selection already made in
+        // this process (ensureLoaded/loadCached racing a user switch).
+        val preserveInMemorySelection =
+            _state.value.isLoaded && _state.value.hasEverSelectedProfile
+        if (!preserveInMemorySelection) {
+            activeProfileIndex = stored.activeProfileIndex
+        }
+        val resolvedActive = resolveActiveProfile(
+            profiles = profiles,
+            preservedIndex = activeProfileIndex,
+            hasEverSelectedProfile = stored.hasEverSelectedProfile || preserveInMemorySelection,
+            previousActive = _state.value.activeProfile,
+        )
         _state.value = ProfileState(
             profiles = profiles,
-            activeProfile = profiles.find { it.profileIndex == activeProfileIndex } ?: profiles.firstOrNull(),
+            activeProfile = resolvedActive,
             isLoaded = profiles.isNotEmpty(),
-            hasEverSelectedProfile = stored.hasEverSelectedProfile,
+            hasEverSelectedProfile = stored.hasEverSelectedProfile || preserveInMemorySelection,
             rememberLastProfileEnabled = stored.rememberLastProfileEnabled,
         )
-        _state.value.activeProfile?.let { activeProfileIndex = it.profileIndex }
+        if (resolvedActive != null &&
+            profiles.any { it.profileIndex == resolvedActive.profileIndex }
+        ) {
+            activeProfileIndex = resolvedActive.profileIndex
+        }
         syncPinCache(profiles)
     }
 

@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,13 @@ internal fun SignInCodeCard(shownCode: String, copyText: String, waiting: String
     val tokens = MaterialTheme.nuvio
     val clipboard = LocalClipboardManager.current
     var copied by remember(copyText) { mutableStateOf(false) }
+    // Auto-copy as soon as the code appears; tapping re-copies.
+    LaunchedEffect(copyText) {
+        if (copyText.isNotBlank()) {
+            clipboard.setText(AnnotatedString(copyText))
+            copied = true
+        }
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()

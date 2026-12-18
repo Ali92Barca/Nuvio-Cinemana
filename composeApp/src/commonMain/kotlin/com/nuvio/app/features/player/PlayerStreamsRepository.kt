@@ -13,6 +13,9 @@ import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.plugins.PluginsUiState
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.streams.AddonStreamGroup
+import com.nuvio.app.features.streams.filterIncompatibleUzakSehirDub
+import com.nuvio.app.features.streams.fetchUzakSehirTranslatedStreams
+import com.nuvio.app.features.streams.usesUzakSehirTranslatedCatalog
 import com.nuvio.app.features.streams.DeferredStreamBadges
 import com.nuvio.app.features.streams.InstalledStreamAddonTarget
 import com.nuvio.app.features.streams.StreamAutoPlaySelector
@@ -373,7 +376,8 @@ object PlayerStreamsRepository {
                 .toMutableMap()
             val pluginFirstErrorByAddonId = mutableMapOf<String, String>()
 
-            fun presentStreamGroup(group: AddonStreamGroup): AddonStreamGroup {
+            fun presentStreamGroup(rawGroup: AddonStreamGroup): AddonStreamGroup {
+                val group = rawGroup.filterIncompatibleUzakSehirDub(type, parentMetaId, videoId)
                 val arrangedGroup = UsenetPlayback.arrangeOutcomes(group)
                 val badgeGroup = badges.present(arrangedGroup) { stream ->
                     DebridStreamPresentation.rendersBadges(stream, debridSettings)

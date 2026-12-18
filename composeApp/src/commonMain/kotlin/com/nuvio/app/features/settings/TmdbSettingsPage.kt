@@ -81,7 +81,7 @@ internal fun LazyListScope.tmdbSettingsContent(
                 SettingsGroupDivider(isTablet = isTablet)
                 TmdbApiKeyRow(
                     isTablet = isTablet,
-                    value = settings.apiKey,
+                    value = settings.personalApiKey,
                     onApiKeyCommitted = TmdbSettingsRepository::setApiKey,
                 )
             }
@@ -246,6 +246,7 @@ private fun TmdbApiKeyRow(
             onValueChange = { draft = it },
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(Res.string.settings_tmdb_api_key_label),
+            revealLastCharacters = 4,
         )
         Button(
             onClick = {

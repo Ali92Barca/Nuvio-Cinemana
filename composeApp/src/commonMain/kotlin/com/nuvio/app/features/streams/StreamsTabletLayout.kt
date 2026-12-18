@@ -70,6 +70,10 @@ internal fun TabletStreamsLayout(
     episodeNumber: Int?,
     episodeTitle: String?,
     uiState: StreamsUiState,
+    pinnedSourceIds: List<String> = emptyList(),
+    sourcePinningEnabled: Boolean = false,
+    onSourcePinRequested: (AddonStreamGroup) -> Unit = {},
+    onSourceUnpinRequested: (AddonStreamGroup) -> Unit = {},
     debridEnabled: Boolean,
     appendInstantServiceToDefaultName: Boolean,
     resumePositionMs: Long?,
@@ -210,6 +214,10 @@ internal fun TabletStreamsLayout(
                             ProviderFilterRow(
                                 groups = uiState.groups,
                                 selectedFilter = uiState.selectedFilter,
+                                pinnedSourceIds = pinnedSourceIds,
+                                sourcePinningEnabled = sourcePinningEnabled,
+                                onSourcePinRequested = onSourcePinRequested,
+                                onSourceUnpinRequested = onSourceUnpinRequested,
                                 onFilterSelected = { addonId -> StreamsRepository.selectFilter(addonId) },
                                 onRefresh = onRefresh,
                             )

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,9 +36,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +57,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,14 +69,25 @@ import com.nuvio.app.core.ui.DialogButtons
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.anime.AnimeTrackingAuthUiState
+import com.nuvio.app.features.anime.AniListTrackingRepository
+import com.nuvio.app.features.anime.MyAnimeListTrackingRepository
+import com.nuvio.app.features.anime.AnimeTrackingProvider
+import com.nuvio.app.features.anime.AnimeTrackingProviderPreferences
+import com.nuvio.app.features.anime.AnimeTrackingSettingsRepository
 import com.nuvio.app.features.simkl.SimklAuthError
 import com.nuvio.app.features.simkl.SimklAuthRepository
 import com.nuvio.app.features.simkl.SimklAuthUiState
 import com.nuvio.app.features.simkl.SimklBrandAsset
 import com.nuvio.app.features.simkl.SimklConnectionMode
+import nuvio.composeapp.generated.resources.simkl_pin_instruction
+import nuvio.composeapp.generated.resources.tracking_code_copied
+import nuvio.composeapp.generated.resources.tracking_code_tap_to_copy
+import nuvio.composeapp.generated.resources.simkl_pin_connect
 import com.nuvio.app.features.simkl.SimklSyncRepository
 import com.nuvio.app.features.simkl.simklBrandPainter
 import com.nuvio.app.features.tracking.TrackingProviderId
@@ -123,6 +139,21 @@ import nuvio.composeapp.generated.resources.settings_trakt_open_login
 import nuvio.composeapp.generated.resources.settings_trakt_save_actions_description
 import nuvio.composeapp.generated.resources.settings_trakt_sign_in_description
 import nuvio.composeapp.generated.resources.settings_trakt_sync_now
+import nuvio.composeapp.generated.resources.logo_anilist
+import nuvio.composeapp.generated.resources.logo_mal
+import nuvio.composeapp.generated.resources.settings_anime_approval_description
+import nuvio.composeapp.generated.resources.settings_anime_automatic_scrobble
+import nuvio.composeapp.generated.resources.settings_anime_connect
+import nuvio.composeapp.generated.resources.settings_anime_connected_as
+import nuvio.composeapp.generated.resources.settings_anime_connected_description
+import nuvio.composeapp.generated.resources.settings_anime_disconnect
+import nuvio.composeapp.generated.resources.settings_anime_explicit_watched_sync
+import nuvio.composeapp.generated.resources.settings_anime_finish_sign_in
+import nuvio.composeapp.generated.resources.settings_anime_missing_client_id
+import nuvio.composeapp.generated.resources.settings_anime_open_login
+import nuvio.composeapp.generated.resources.settings_anime_sign_in_description
+import nuvio.composeapp.generated.resources.settings_anime_visit
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 internal enum class TrackingBrand(val displayName: String) {
@@ -131,6 +162,8 @@ internal enum class TrackingBrand(val displayName: String) {
     SIMKL("Simkl"),
     MDBLIST("MDBList"),
     TMDB("TMDB"),
+    ANILIST("AniList"),
+    MY_ANIME_LIST("MyAnimeList"),
 }
 
 internal enum class TrackingConnectionCardMode {
@@ -147,6 +180,8 @@ internal fun isTrackingBrandAvailable(
 ): Boolean = when (brand) {
     TrackingBrand.NUVIO,
     TrackingBrand.TMDB,
+    TrackingBrand.ANILIST,
+    TrackingBrand.MY_ANIME_LIST,
     -> true
     TrackingBrand.TRAKT -> traktConnected
     TrackingBrand.SIMKL -> simklConnected
@@ -178,6 +213,18 @@ internal fun TrackingProviderCards(
     val traktSyncState by remember {
         TraktSyncRepository.ensureLoaded()
         TraktSyncRepository.state
+    }.collectAsStateWithLifecycle()
+    val aniListUiState by remember {
+        AniListTrackingRepository.ensureLoaded()
+        AniListTrackingRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val malUiState by remember {
+        MyAnimeListTrackingRepository.ensureLoaded()
+        MyAnimeListTrackingRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val animeSettings by remember {
+        AnimeTrackingSettingsRepository.ensureLoaded()
+        AnimeTrackingSettingsRepository.state
     }.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var showSyncInfo by rememberSaveable { mutableStateOf(false) }
@@ -226,10 +273,139 @@ internal fun TrackingProviderCards(
             modifier = Modifier.fillMaxWidth(),
         )
         MdbListProviderCard(Modifier.fillMaxWidth())
+        AnimeTrackingProviderCard(
+            brand = TrackingBrand.ANILIST,
+            uiState = aniListUiState,
+            preferences = animeSettings.aniList,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        AnimeTrackingProviderCard(
+            brand = TrackingBrand.MY_ANIME_LIST,
+            uiState = malUiState,
+            preferences = animeSettings.myAnimeList,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 
     if (showSyncInfo) {
         SimklSyncInfoDialog(onDismiss = { showSyncInfo = false })
+    }
+}
+
+@Composable
+private fun AnimeTrackingProviderCard(
+    brand: TrackingBrand,
+    uiState: AnimeTrackingAuthUiState,
+    preferences: AnimeTrackingProviderPreferences,
+    modifier: Modifier,
+) {
+    val provider = if (brand == TrackingBrand.ANILIST) {
+        AnimeTrackingProvider.ANILIST
+    } else {
+        AnimeTrackingProvider.MY_ANIME_LIST
+    }
+    val repository = if (provider == AnimeTrackingProvider.ANILIST) {
+        AniListTrackingRepository
+    } else {
+        MyAnimeListTrackingRepository
+    }
+    TrackingProviderCard(
+        brand = brand,
+        mode = if (uiState.connected) {
+            TrackingConnectionCardMode.CONNECTED
+        } else {
+            TrackingConnectionCardMode.DISCONNECTED
+        },
+        credentialsConfigured = uiState.credentialsConfigured,
+        isLoading = uiState.isLoading,
+        connectedLabel = stringResource(
+            Res.string.settings_anime_connected_as,
+            brand.displayName,
+            uiState.username ?: brand.displayName,
+        ),
+        connectedDescription = stringResource(Res.string.settings_anime_connected_description),
+        signInDescription = stringResource(Res.string.settings_anime_sign_in_description),
+        finishSignInLabel = stringResource(Res.string.settings_anime_finish_sign_in),
+        approvalDescription = stringResource(Res.string.settings_anime_approval_description),
+        connectLabel = stringResource(Res.string.settings_anime_connect, brand.displayName),
+        openLoginLabel = stringResource(Res.string.settings_anime_open_login),
+        disconnectLabel = stringResource(Res.string.settings_anime_disconnect),
+        missingCredentialsMessage = stringResource(
+            Res.string.settings_anime_missing_client_id,
+            brand.displayName,
+        ),
+        errorMessage = uiState.errorMessage,
+        websiteLabel = stringResource(Res.string.settings_anime_visit, brand.displayName),
+        websiteUrl = if (brand == TrackingBrand.ANILIST) {
+            "https://anilist.co"
+        } else {
+            "https://myanimelist.net"
+        },
+        onConnectRequested = { repository.onConnectRequested() },
+        onResumeAuthorization = { repository.onConnectRequested() },
+        onCancelAuthorization = {},
+        onDisconnect = { repository.onDisconnectRequested() },
+        connectedContent = {
+            AnimeTrackingPreferences(
+                preferences = preferences,
+                onAutomaticScrobbleChanged = {
+                    AnimeTrackingSettingsRepository.setAutomaticScrobble(provider, it)
+                },
+                onExplicitWatchedSyncChanged = {
+                    AnimeTrackingSettingsRepository.setExplicitWatchedSync(provider, it)
+                },
+            )
+        },
+        modifier = modifier,
+    )
+    if (!uiState.connected && !uiState.isLoading) AnimeClientRegistrationSettings(repository)
+}
+
+@Composable
+private fun AnimeTrackingPreferences(
+    preferences: AnimeTrackingProviderPreferences,
+    onAutomaticScrobbleChanged: (Boolean) -> Unit,
+    onExplicitWatchedSyncChanged: (Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        AnimeTrackingPreferenceRow(
+            label = stringResource(Res.string.settings_anime_automatic_scrobble),
+            checked = preferences.automaticScrobble,
+            onCheckedChange = onAutomaticScrobbleChanged,
+        )
+        AnimeTrackingPreferenceRow(
+            label = stringResource(Res.string.settings_anime_explicit_watched_sync),
+            checked = preferences.explicitWatchedSync,
+            onCheckedChange = onExplicitWatchedSyncChanged,
+        )
+    }
+}
+
+@Composable
+private fun AnimeTrackingPreferenceRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(NuvioTokens.Radius.md))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.9f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
 
@@ -253,7 +429,7 @@ private fun TraktProviderCard(
         connectedDescription = stringResource(Res.string.settings_trakt_save_actions_description),
         signInDescription = stringResource(Res.string.settings_trakt_sign_in_description),
         finishSignInLabel = stringResource(Res.string.settings_trakt_finish_sign_in),
-        approvalDescription = stringResource(Res.string.settings_trakt_approval_redirect),
+        approvalDescription = "أدخل رمز التفعيل في موقع Trakt. يتم إكمال الربط تلقائياً؛ لا تحتاج الرجوع عبر رابط خاص.",
         connectLabel = stringResource(Res.string.settings_trakt_connect),
         openLoginLabel = stringResource(Res.string.settings_trakt_open_login),
         disconnectLabel = stringResource(Res.string.settings_trakt_disconnect),
@@ -264,14 +440,15 @@ private fun TraktProviderCard(
             uiState.mode == TraktConnectionMode.CONNECTED
         },
         errorMessage = uiState.errorMessage ?: syncErrorMessage,
-        onConnectRequested = TraktAuthRepository::onConnectRequested,
+        onConnectRequested = { TraktAuthRepository.onConnectRequested() },
         onResumeAuthorization = {
             TraktAuthRepository.pendingAuthorizationUrl()
                 ?: TraktAuthRepository.onConnectRequested()
         },
-        onCancelAuthorization = TraktAuthRepository::onCancelAuthorization,
+        authorizationCode = TraktAuthRepository.pendingActivationCode(),
+        onCancelAuthorization = { TraktAuthRepository.onCancelAuthorization() },
         onSyncRequested = onSyncRequested,
-        onDisconnect = TraktAuthRepository::onDisconnectRequested,
+        onDisconnect = { TraktAuthRepository.onDisconnectRequested() },
         modifier = modifier,
     )
 }
@@ -297,7 +474,8 @@ private fun SimklProviderCard(
         connectedDescription = stringResource(Res.string.settings_simkl_connected_description),
         signInDescription = stringResource(Res.string.settings_simkl_sign_in_description),
         finishSignInLabel = stringResource(Res.string.settings_simkl_finish_sign_in),
-        approvalDescription = stringResource(Res.string.settings_tracking_approval_redirect),
+        approvalDescription = uiState.pinCode?.let { stringResource(Res.string.simkl_pin_instruction, it) }
+            ?: stringResource(Res.string.settings_tracking_approval_redirect),
         connectLabel = stringResource(Res.string.settings_simkl_connect),
         openLoginLabel = stringResource(Res.string.settings_simkl_open_login),
         disconnectLabel = stringResource(Res.string.settings_simkl_disconnect),
@@ -308,17 +486,23 @@ private fun SimklProviderCard(
         errorMessage = simklErrorMessage(uiState.error) ?: syncErrorMessage,
         websiteLabel = stringResource(Res.string.settings_simkl_visit),
         websiteUrl = SIMKL_WEBSITE_URL,
-        onConnectRequested = SimklAuthRepository::onConnectRequested,
+        onConnectRequested = { SimklAuthRepository.onConnectRequested() },
         onResumeAuthorization = {
             SimklAuthRepository.pendingAuthorizationUrl()
                 ?: SimklAuthRepository.onConnectRequested()
         },
-        onCancelAuthorization = SimklAuthRepository::onCancelAuthorization,
+        authorizationCode = uiState.pinCode,
+        onCancelAuthorization = { SimklAuthRepository.onCancelAuthorization() },
         onSyncRequested = onSyncRequested,
         onInfoRequested = onInfoRequested,
-        onDisconnect = SimklAuthRepository::onDisconnectRequested,
+        onDisconnect = { SimklAuthRepository.onDisconnectRequested() },
         modifier = modifier,
     )
+    if (uiState.credentialsConfigured && !uiState.isLoading && uiState.mode == SimklConnectionMode.DISCONNECTED) {
+        TextButton(onClick = SimklAuthRepository::startPinAuthorization) {
+            Text(stringResource(Res.string.simkl_pin_connect))
+        }
+    }
 }
 
 @Composable
@@ -351,9 +535,20 @@ internal fun TrackingProviderCard(
     onSyncRequested: (() -> Unit)? = null,
     onInfoRequested: (() -> Unit)? = null,
     onDisconnect: () -> Unit,
+    activationCode: (() -> String?)? = null,
+    connectedContent: (@Composable () -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val uriHandler = LocalUriHandler.current
+    val clipboardManager = LocalClipboardManager.current
+    val codeCopiedMessage = stringResource(Res.string.tracking_code_copied)
+    // Device-code flows: copy automatically as soon as the code appears.
+    LaunchedEffect(authorizationCode) {
+        authorizationCode?.takeIf(String::isNotBlank)?.let { code ->
+            clipboardManager.setText(AnnotatedString(code))
+            NuvioToastController.show(codeCopiedMessage)
+        }
+    }
     val actionScope = rememberCoroutineScope()
     val failedOpenBrowserMessage = stringResource(Res.string.settings_trakt_failed_open_browser)
     var browserError by rememberSaveable { mutableStateOf(false) }
@@ -394,11 +589,19 @@ internal fun TrackingProviderCard(
             TrackingBrandGlyph(
                 brand = brand,
                 contentDescription = null,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(12.dp)
-                    .size(150.dp)
-                    .alpha(0.08f),
+                modifier = if (brand == TrackingBrand.ANILIST || brand == TrackingBrand.MY_ANIME_LIST) {
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 12.dp, y = 46.dp)
+                        .size(196.dp)
+                        .alpha(0.1f)
+                } else {
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .size(150.dp)
+                        .alpha(0.08f)
+                },
             )
         }
 
@@ -466,6 +669,7 @@ internal fun TrackingProviderCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.76f),
                             )
+                            connectedContent?.invoke()
                             if (syncLabel != null && onSyncRequested != null) {
                                 TrackingBrandPrimaryButton(
                                     label = syncLabel,
@@ -490,7 +694,20 @@ internal fun TrackingProviderCard(
                                 color = Color.White.copy(alpha = 0.78f),
                             )
                             authorizationCode?.let { code ->
-                                Text(code, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                                Text(
+                                    code,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.clickable {
+                                        clipboardManager.setText(AnnotatedString(code))
+                                        NuvioToastController.show(codeCopiedMessage)
+                                    },
+                                )
+                                Text(
+                                    text = stringResource(Res.string.tracking_code_tap_to_copy),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.66f),
+                                )
                             }
                             TrackingBrandPrimaryButton(
                                 label = openLoginLabel,
@@ -707,6 +924,8 @@ private fun TrackingDisconnectDialog(
                 TrackingBrand.MDBLIST -> stringResource(Res.string.settings_mdblist_disconnect_description)
                 TrackingBrand.NUVIO,
                 TrackingBrand.TMDB,
+                TrackingBrand.ANILIST,
+                TrackingBrand.MY_ANIME_LIST,
                 -> stringResource(
                     Res.string.settings_tracking_disconnect_description,
                     brand.displayName,
@@ -760,6 +979,16 @@ internal fun TrackingBrandGlyph(
             modifier = modifier,
             contentScale = ContentScale.Fit,
         )
+        TrackingBrand.ANILIST,
+        TrackingBrand.MY_ANIME_LIST,
+        -> Image(
+            painter = painterResource(
+                if (brand == TrackingBrand.ANILIST) Res.drawable.logo_anilist else Res.drawable.logo_mal
+            ),
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = ContentScale.Fit,
+        )
         TrackingBrand.NUVIO -> Icon(
             imageVector = Icons.Rounded.Sync,
             contentDescription = contentDescription,
@@ -774,12 +1003,23 @@ private fun TrackingBrandWordmark(
     brand: TrackingBrand,
     contentDescription: String,
 ) {
+    if (brand == TrackingBrand.ANILIST || brand == TrackingBrand.MY_ANIME_LIST) {
+        Text(
+            text = brand.displayName,
+            color = Color.White,
+            fontWeight = FontWeight.Black,
+            style = MaterialTheme.typography.headlineMedium,
+        )
+        return
+    }
     val painter: Painter = when (brand) {
         TrackingBrand.TRAKT -> traktBrandPainter(TraktBrandAsset.Wordmark)
         TrackingBrand.SIMKL -> simklBrandPainter(SimklBrandAsset.Wordmark)
         TrackingBrand.MDBLIST -> integrationLogoPainter(IntegrationLogo.MdbList)
         TrackingBrand.NUVIO,
         TrackingBrand.TMDB,
+        TrackingBrand.ANILIST,
+        TrackingBrand.MY_ANIME_LIST,
         -> return
     }
     if (brand == TrackingBrand.MDBLIST) {
@@ -802,6 +1042,8 @@ private fun TrackingBrandWordmark(
             TrackingBrand.MDBLIST -> Modifier.width(130.dp).height(32.dp)
             TrackingBrand.NUVIO,
             TrackingBrand.TMDB,
+            TrackingBrand.ANILIST,
+            TrackingBrand.MY_ANIME_LIST,
             -> Modifier
         },
         contentScale = ContentScale.Fit,
@@ -818,6 +1060,12 @@ private fun TrackingBrand.cardBrush(): Brush = when (this) {
     )
     TrackingBrand.SIMKL -> Brush.linearGradient(
         colors = listOf(Color(0xFF050505), Color(0xFF292929), Color(0xFF111111)),
+    )
+    TrackingBrand.ANILIST -> Brush.linearGradient(
+        colors = listOf(Color(0xFF111827), Color(0xFF1667A8), Color(0xFF02A9FF)),
+    )
+    TrackingBrand.MY_ANIME_LIST -> Brush.linearGradient(
+        colors = listOf(Color(0xFF182238), Color(0xFF2E51A2), Color(0xFF4B73D1)),
     )
     TrackingBrand.NUVIO,
     TrackingBrand.TMDB,

@@ -52,6 +52,14 @@ data class AddonSubtitle(
     val isSelected: Boolean = false,
     val label: String? = null,
     val title: String? = null,
+    val addonId: String? = null,
+    val headers: Map<String, String>? = null,
+)
+
+data class ExternalSubtitleBatch(
+    val subtitles: List<AddonSubtitle>,
+    val pendingAddons: Int,
+    val totalAddons: Int,
 )
 
 const val SUBTITLE_DELAY_MIN_MS = -60_000

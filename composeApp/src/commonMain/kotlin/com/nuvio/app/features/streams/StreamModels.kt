@@ -33,6 +33,7 @@ data class StreamItem(
     val debridCacheStatus: StreamDebridCacheStatus? = null,
     val externalSubtitles: List<StreamSubtitle> = emptyList(),
     val badges: List<StreamBadge> = emptyList(),
+    val sceneSkipData: String? = null,
     val serverTarget: ServerPlaybackTarget? = null,
     /** True when [url] was produced by Nuvio's own debrid resolver, not returned by the add-on. */
     val debridResolved: Boolean = false,
@@ -231,6 +232,7 @@ fun StreamItem.isSelectableForPlayback(debridEnabled: Boolean): Boolean =
 
 data class StreamBehaviorHints(
     val bingeGroup: String? = null,
+    val qualityGroup: String? = null,
     val notWebReady: Boolean = false,
     val videoHash: String? = null,
     val videoSize: Long? = null,

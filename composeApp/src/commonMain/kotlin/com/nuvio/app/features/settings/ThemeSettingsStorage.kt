@@ -19,6 +19,12 @@ internal expect object ThemeSettingsStorage {
     fun saveNavBarStyle(styleKey: String)
     fun loadNavBarGlowEnabled(): Boolean?
     fun saveNavBarGlowEnabled(enabled: Boolean)
+    fun loadFriendsNavEnabled(): Boolean?
+    fun saveFriendsNavEnabled(enabled: Boolean)
+    fun loadNavTabEnabled(tabKey: String): Boolean?
+    fun saveNavTabEnabled(tabKey: String, enabled: Boolean)
+    fun loadNavBarSize(): String?
+    fun saveNavBarSize(sizeKey: String)
     fun exportToSyncPayload(): JsonObject
     fun replaceFromSyncPayload(payload: JsonObject)
 }

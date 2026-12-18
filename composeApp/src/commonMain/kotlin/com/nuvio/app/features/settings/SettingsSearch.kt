@@ -92,6 +92,7 @@ internal fun settingsSearchEntries(
     val generalCategory = stringResource(SettingsCategory.Look.labelRes)
     val aboutCategory = stringResource(SettingsCategory.System.labelRes)
     val advancedCategory = stringResource(SettingsCategory.System.labelRes)
+    val enhancedCategory = stringResource(SettingsCategory.Enhanced.labelRes)
 
     val accountPage = stringResource(Res.string.compose_settings_page_account)
     val trackingPage = stringResource(Res.string.compose_settings_page_tracking)
@@ -103,6 +104,7 @@ internal fun settingsSearchEntries(
     val streamsPage = stringResource(Res.string.compose_settings_page_streams)
     val integrationsPage = stringResource(Res.string.compose_settings_page_integrations)
     val notificationsPage = stringResource(Res.string.compose_settings_page_notifications)
+    val nuvioEnhancedPage = stringResource(Res.string.settings_nuvio_enhanced_title)
     val supportersPage = stringResource(Res.string.compose_settings_page_supporters_contributors)
     val licensesPage = stringResource(Res.string.compose_settings_page_licenses_attributions)
     val homeLayoutPage = stringResource(Res.string.compose_settings_page_homescreen)
@@ -281,6 +283,94 @@ internal fun settingsSearchEntries(
         key = "notifications",
         title = notificationsPage,
         description = stringResource(Res.string.compose_settings_root_notifications_description),
+    )
+    addPage(
+        page = SettingsPage.NuvioEnhanced,
+        key = "nuvio-enhanced",
+        title = nuvioEnhancedPage,
+        description = stringResource(Res.string.settings_nuvio_enhanced_description),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "cinematic-detail-header",
+        title = stringResource(Res.string.nuvio_enhanced_cinematic_detail_header_title),
+        description = stringResource(Res.string.nuvio_enhanced_cinematic_detail_header_desc),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_detail_presentation_title),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "cinematic-header-content",
+        title = stringResource(Res.string.nuvio_enhanced_cinematic_header_content_title),
+        description = stringResource(Res.string.nuvio_enhanced_cinematic_header_content_desc),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_detail_presentation_title),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "streaming-showcase-hero",
+        title = stringResource(Res.string.nuvio_enhanced_showcase_hero_title),
+        description = stringResource(Res.string.nuvio_enhanced_showcase_hero_desc),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_section_hero_experience),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "streaming-showcase-video-preview",
+        title = stringResource(Res.string.nuvio_enhanced_showcase_video_preview_title),
+        description = stringResource(Res.string.nuvio_enhanced_showcase_video_preview_desc),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_section_hero_experience),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "streaming-showcase-video-preview-sound",
+        title = stringResource(Res.string.nuvio_enhanced_showcase_video_preview_sound_title),
+        description = stringResource(Res.string.nuvio_enhanced_showcase_video_preview_sound_desc),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_section_hero_experience),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "hero-trailer-playback",
+        title = stringResource(Res.string.settings_meta_hero_trailer_playback),
+        description = stringResource(Res.string.settings_meta_hero_trailer_playback_description),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_section_details_experience),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "content-warnings",
+        title = stringResource(Res.string.settings_playback_parental_guide),
+        description = stringResource(Res.string.settings_playback_parental_guide_description),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_section_app_experience),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "background-stream-prefetch",
+        title = stringResource(Res.string.nuvio_enhanced_background_stream_prefetch_title),
+        description = stringResource(Res.string.nuvio_enhanced_background_stream_prefetch_desc),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_section_app_experience),
+        category = enhancedCategory,
+    )
+    addRow(
+        page = SettingsPage.NuvioEnhanced,
+        key = "enhanced-ready-badge",
+        title = stringResource(Res.string.settings_continue_watching_ready_badge_title),
+        description = stringResource(Res.string.settings_continue_watching_ready_badge_description),
+        pageLabel = nuvioEnhancedPage,
+        section = stringResource(Res.string.nuvio_enhanced_section_app_experience),
+        category = enhancedCategory,
     )
     if (supportersContributorsPageEnabled) {
         addPage(

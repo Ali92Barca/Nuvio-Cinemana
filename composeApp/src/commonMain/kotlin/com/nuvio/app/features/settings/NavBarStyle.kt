@@ -22,3 +22,16 @@ enum class NavBarStyle(
             entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: ADAPTIVE
     }
 }
+
+/** Navigation bar size chosen in Enhanced settings (S / M / L). */
+enum class NavBarSize(val key: String, val scale: Float) {
+    SMALL("small", 0.85f),
+    MEDIUM("medium", 1f),
+    LARGE("large", 1.15f),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): NavBarSize =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: MEDIUM
+    }
+}

@@ -56,7 +56,12 @@ import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.isLiquidGlassNativeTabBarSupported
 import com.nuvio.app.features.addons.AddonListRow
 import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.features.ai.AiAssistantSettings
+import com.nuvio.app.features.ai.AiAssistantSettingsRepository
+import com.nuvio.app.features.details.FavoritePerson
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
+import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import com.nuvio.app.features.details.MetaScreenSettingsUiState
 import com.nuvio.app.core.ui.PosterCardStyleRepository
 import com.nuvio.app.core.ui.PosterCardStyleUiState
@@ -158,6 +163,12 @@ fun SettingsScreen(
     onTestUpdateBannerClick: (() -> Unit)? = null,
     onCollectionsClick: () -> Unit = {},
     onWatchPartyClick: () -> Unit = {},
+    onLiveTvClick: (() -> Unit)? = null,
+    onFriendsClick: (() -> Unit)? = null,
+    onEditProfile: (() -> Unit)? = null,
+    onPosterClick: ((MetaPreview) -> Unit)? = null,
+    onContinueWatchingItemClick: ((ContinueWatchingItem) -> Unit)? = null,
+    onFavoritePersonClick: ((FavoritePerson) -> Unit)? = null,
 ) {
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -248,6 +259,10 @@ fun SettingsScreen(
         }.collectAsStateWithLifecycle()
         val profileSettingsState by remember {
             ProfileRepository.state
+        }.collectAsStateWithLifecycle()
+        val aiAssistantSettings by remember {
+            AiAssistantSettingsRepository.ensureLoaded()
+            AiAssistantSettingsRepository.uiState
         }.collectAsStateWithLifecycle()
 
         LaunchedEffect(homescreenCatalogRefreshKey) {
@@ -436,6 +451,13 @@ fun SettingsScreen(
                         onTestUpdateBannerClick = onTestUpdateBannerClick,
                         onCollectionsClick = onCollectionsClick,
                         onWatchPartyClick = onWatchPartyClick,
+            onLiveTvClick = onLiveTvClick,
+            onFriendsClick = onFriendsClick,
+                        aiAssistantSettings = aiAssistantSettings,
+                        onEditProfile = onEditProfile,
+                        onPosterClick = onPosterClick,
+                        onContinueWatchingItemClick = onContinueWatchingItemClick,
+                        onFavoritePersonClick = onFavoritePersonClick,
                     )
                 } else {
                     MobileSettingsScreen(
@@ -489,6 +511,13 @@ fun SettingsScreen(
                         onTestUpdateBannerClick = onTestUpdateBannerClick,
                         onCollectionsClick = onCollectionsClick,
                         onWatchPartyClick = onWatchPartyClick,
+            onLiveTvClick = onLiveTvClick,
+            onFriendsClick = onFriendsClick,
+                        aiAssistantSettings = aiAssistantSettings,
+                        onEditProfile = onEditProfile,
+                        onPosterClick = onPosterClick,
+                        onContinueWatchingItemClick = onContinueWatchingItemClick,
+                        onFavoritePersonClick = onFavoritePersonClick,
                     )
                 }
             }
@@ -548,6 +577,13 @@ private fun MobileSettingsScreen(
     onTestUpdateBannerClick: (() -> Unit)? = null,
     onCollectionsClick: () -> Unit = {},
     onWatchPartyClick: () -> Unit = {},
+    onLiveTvClick: (() -> Unit)? = null,
+    onFriendsClick: (() -> Unit)? = null,
+    aiAssistantSettings: AiAssistantSettings = AiAssistantSettings(),
+    onEditProfile: (() -> Unit)? = null,
+    onPosterClick: ((MetaPreview) -> Unit)? = null,
+    onContinueWatchingItemClick: ((ContinueWatchingItem) -> Unit)? = null,
+    onFavoritePersonClick: ((FavoritePerson) -> Unit)? = null,
 ) {
     val saveableStateHolder = rememberSaveableStateHolder()
     saveableStateHolder.SaveableStateProvider(page.name) {
@@ -660,11 +696,30 @@ private fun MobileSettingsScreen(
                             onPageClick = { openSearchTarget(SettingsSearchTarget.Page(it)) },
                             onSwitchProfileClick = onSwitchProfile,
                             onWatchPartyClick = watchPartyRowClick,
+                            onLiveTvClick = onLiveTvClick,
+                            onFriendsClick = onFriendsClick,
                         )
                     }
                 }
                 SettingsPage.Account -> accountSettingsContent(
                     isTablet = false,
+                )
+                SettingsPage.Profile -> profileInsightsContent(
+                    isTablet = false,
+                    onSwitchProfile = onSwitchProfile,
+                    onEditProfile = onEditProfile,
+                    onPosterClick = onPosterClick,
+                    onContinueWatchingClick = onContinueWatchingItemClick,
+                    onFavoritePersonClick = onFavoritePersonClick,
+                    onFavoritePeopleViewAllClick = { onPageChange(SettingsPage.FavoriteActors) },
+                )
+                SettingsPage.FavoriteActors -> favoritePeopleContent(
+                    isTablet = false,
+                    onFavoritePersonClick = onFavoritePersonClick,
+                )
+                SettingsPage.AiAssistant -> aiAssistantSettingsContent(
+                    isTablet = false,
+                    settings = aiAssistantSettings,
                 )
                 SettingsPage.SupportersContributors -> {
                     if (AppFeaturePolicy.supportersContributorsPageEnabled) {
@@ -728,6 +783,9 @@ private fun MobileSettingsScreen(
                 SettingsPage.Notifications -> notificationsSettingsContent(
                     isTablet = false,
                     uiState = episodeReleaseNotificationsUiState,
+                )
+                SettingsPage.NuvioEnhanced -> nuvioEnhancedSettingsContent(
+                    isTablet = false,
                 )
                 SettingsPage.ContinueWatching -> continueWatchingSettingsContent(
                     isTablet = false,
@@ -798,6 +856,7 @@ private fun MobileSettingsScreen(
                     onMdbListClick = { onPageChange(SettingsPage.MdbListRatings) },
                     onDebridClick = { onPageChange(SettingsPage.Debrid) },
                     onUsenetClick = { onPageChange(SettingsPage.Usenet) },
+                    onAiAssistantClick = { onPageChange(SettingsPage.AiAssistant) },
                 )
                 SettingsPage.TmdbEnrichment -> tmdbSettingsContent(
                     isTablet = false,
@@ -912,6 +971,13 @@ private fun TabletSettingsScreen(
     onTestUpdateBannerClick: (() -> Unit)? = null,
     onCollectionsClick: () -> Unit = {},
     onWatchPartyClick: () -> Unit = {},
+    onLiveTvClick: (() -> Unit)? = null,
+    onFriendsClick: (() -> Unit)? = null,
+    aiAssistantSettings: AiAssistantSettings = AiAssistantSettings(),
+    onEditProfile: (() -> Unit)? = null,
+    onPosterClick: ((MetaPreview) -> Unit)? = null,
+    onContinueWatchingItemClick: ((ContinueWatchingItem) -> Unit)? = null,
+    onFavoritePersonClick: ((FavoritePerson) -> Unit)? = null,
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.Look.name) }
     val activeCategory = settingsCategoryForName(selectedCategory)
@@ -1082,12 +1148,31 @@ private fun TabletSettingsScreen(
                                 onPageClick = ::openInlinePage,
                                 onSwitchProfileClick = onSwitchProfile,
                                 onWatchPartyClick = watchPartyRowClick,
+                                onLiveTvClick = onLiveTvClick,
+                                onFriendsClick = onFriendsClick,
                                 category = activeCategory,
                             )
                         }
                     }
                     SettingsPage.Account -> accountSettingsContent(
                         isTablet = true,
+                    )
+                    SettingsPage.Profile -> profileInsightsContent(
+                        isTablet = true,
+                        onSwitchProfile = onSwitchProfile,
+                        onEditProfile = onEditProfile,
+                        onPosterClick = onPosterClick,
+                        onContinueWatchingClick = onContinueWatchingItemClick,
+                        onFavoritePersonClick = onFavoritePersonClick,
+                        onFavoritePeopleViewAllClick = { openInlinePage(SettingsPage.FavoriteActors) },
+                    )
+                    SettingsPage.FavoriteActors -> favoritePeopleContent(
+                        isTablet = true,
+                        onFavoritePersonClick = onFavoritePersonClick,
+                    )
+                    SettingsPage.AiAssistant -> aiAssistantSettingsContent(
+                        isTablet = true,
+                        settings = aiAssistantSettings,
                     )
                     SettingsPage.SupportersContributors -> {
                         if (AppFeaturePolicy.supportersContributorsPageEnabled) {
@@ -1151,6 +1236,9 @@ private fun TabletSettingsScreen(
                     SettingsPage.Notifications -> notificationsSettingsContent(
                         isTablet = true,
                         uiState = episodeReleaseNotificationsUiState,
+                    )
+                    SettingsPage.NuvioEnhanced -> nuvioEnhancedSettingsContent(
+                        isTablet = true,
                     )
                     SettingsPage.ContinueWatching -> continueWatchingSettingsContent(
                         isTablet = true,
@@ -1221,6 +1309,7 @@ private fun TabletSettingsScreen(
                         onMdbListClick = { onPageChange(SettingsPage.MdbListRatings) },
                         onDebridClick = { onPageChange(SettingsPage.Debrid) },
                         onUsenetClick = { onPageChange(SettingsPage.Usenet) },
+                    onAiAssistantClick = { onPageChange(SettingsPage.AiAssistant) },
                     )
                     SettingsPage.TmdbEnrichment -> tmdbSettingsContent(
                         isTablet = true,

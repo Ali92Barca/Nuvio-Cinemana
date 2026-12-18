@@ -97,6 +97,36 @@ internal class SimklMutationService(
         return receipt.result
     }
 
+    /**
+     * Saves list status, score and memo for one entry (the anime editor's metadata save).
+     *
+     * This is a metadata write, not a watch: the answer is deliberately NOT committed as a
+     * history receipt, because the official receipt reconciliation would apply it as a
+     * completed scrobble and mark a movie watched / move a show to completed locally. The
+     * caller commits status/score/memo onto the existing snapshot entry instead and then
+     * refreshes, so seasons, progress and ratings already stored survive untouched.
+     */
+    suspend fun updateEntry(
+        item: TrackingMediaReference,
+        status: TrackingListStatus,
+        score: Int?,
+        memo: SimklMemo,
+    ): TrackingMutationResult {
+        require(item.hasResolvableIdentity) { "Simkl mutation requires a media ID or title" }
+        require(score == null || score in 1..10) { "Simkl score must be between 1 and 10" }
+        require(memo.text.orEmpty().length <= 140) { "Simkl memo must not exceed 140 characters" }
+        val response = client.execute(
+            SimklApiRequest(
+                method = SimklHttpMethod.POST,
+                path = "/sync/history",
+                body = buildSimklEntryUpdateBody(item, status, score, memo, json),
+                retryPolicy = SimklRetryPolicy.SYNC_WRITE,
+            ),
+        )
+        val notFound = simklNotFoundCount(response.body).coerceAtMost(1)
+        return TrackingMutationResult(attemptedCount = 1, notFoundCount = notFound)
+    }
+
     suspend fun removeFromHistory(items: Collection<TrackingMediaReference>): TrackingMutationResult {
         val candidates = items.validated()
         if (candidates.isEmpty()) return TrackingMutationResult(attemptedCount = 0)
@@ -253,6 +283,36 @@ object SimklMutationRepository : TrackingListWriter, TrackingHistoryWriter, Trac
     ): TrackingMutationResult {
         if (!isActiveProfile(profileId)) return TrackingMutationResult(attemptedCount = 0)
         return service.removeFromList(items)
+    }
+
+    /**
+     * Editor metadata save: status + score + memo in one `/sync/history` write, adapted to
+     * the official snapshot. A cleared score needs the ratings-remove call (the history body
+     * omits a null rating), and the result is committed onto the existing snapshot entry so
+     * the editor reopens with the saved memo/score before the refresh lands.
+     */
+    suspend fun updateEntry(
+        profileId: Int,
+        item: TrackingMediaReference,
+        status: TrackingListStatus,
+        score: Int?,
+        memo: SimklMemo,
+    ): TrackingMutationResult {
+        if (!isActiveProfile(profileId)) return TrackingMutationResult(attemptedCount = 0)
+        SimklSyncRepository.ensureLoaded()
+        val enriched = SimklSyncRepository.state.value.snapshot.enrichMediaReference(item)
+        val result = service.updateEntry(enriched, status, score, memo)
+        if (result.notFoundCount == 0) {
+            if (score == null) {
+                SimklRatings.rate(profileId, enriched, null)
+            }
+            SimklSyncRepository.commitEntryMetadata(enriched, status, score, memo)
+        }
+        SimklSyncRepository.refreshAsync(
+            intent = TrackingRefreshIntent.INVALIDATED,
+            origin = SimklRefreshOrigin.MUTATION,
+        )
+        return result
     }
 
     /**
@@ -558,6 +618,31 @@ object SimklMutationRepository : TrackingListWriter, TrackingHistoryWriter, Trac
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val log = Logger.withTag("SimklMutation")
+}
+
+internal fun buildSimklEntryUpdateBody(
+    item: TrackingMediaReference,
+    status: TrackingListStatus,
+    score: Int?,
+    memo: SimklMemo,
+    json: Json = SimklMutationJson,
+): String {
+    require(score == null || score in 1..10) { "Simkl score must be between 1 and 10" }
+    require(memo.text.orEmpty().length <= 140) { "Simkl memo must not exceed 140 characters" }
+    val dto = SimklHistoryItemDto(
+        title = item.title.nonBlankOrNull(),
+        year = item.year,
+        ids = item.ids.toSimklJsonObjectOrNull(),
+        status = status.wireValue,
+        rating = score,
+        memo = memo,
+    )
+    return json.encodeToString(
+        SimklHistoryMutationRequestDto(
+            movies = listOf(dto).takeIf { item.kind == TrackingMediaKind.MOVIE }.orEmpty(),
+            shows = listOf(dto).takeIf { item.kind != TrackingMediaKind.MOVIE }.orEmpty(),
+        ),
+    )
 }
 
 internal fun buildSimklListMutationBody(
@@ -882,6 +967,8 @@ private data class SimklHistoryItemDto(
     val ids: JsonObject? = null,
     @SerialName("watched_at") val watchedAt: String? = null,
     val status: String? = null,
+    val rating: Int? = null,
+    val memo: SimklMemo? = null,
     val episodes: List<SimklEpisodeMutationDto> = emptyList(),
     val seasons: List<SimklSeasonMutationDto> = emptyList(),
     @SerialName("use_tvdb_anime_seasons") val useTvdbAnimeSeasons: Boolean = false,

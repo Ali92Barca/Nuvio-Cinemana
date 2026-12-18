@@ -32,6 +32,7 @@ import nuvio.composeapp.generated.resources.updates_debug_test_title
 import org.jetbrains.compose.resources.stringResource
 
 private const val PRIVACY_POLICY_URL = "https://nuvio.tv/privacy-policy"
+private const val RELEASES_REPO_URL = "https://github.com/Ali92Barca/Nuvio-Cinemana-Releases"
 
 internal fun LazyListScope.aboutSettingsContent(
     isTablet: Boolean,
@@ -84,6 +85,14 @@ internal fun LazyListScope.aboutSettingsContent(
                         isTablet = isTablet,
                         onClick = onCheckForUpdatesClick,
                     )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = "صفحة الإصدارات على GitHub",
+                        description = "تفتح المتصفح: github.com/Ali92Barca/Nuvio-Cinemana-Releases",
+                        icon = Icons.Rounded.Policy,
+                        isTablet = isTablet,
+                        onClick = { uriHandler.openUri(RELEASES_REPO_URL) },
+                    )
                 }
                 if (onTestUpdateBannerClick != null) {
                     SettingsGroupDivider(isTablet = isTablet)
@@ -117,6 +126,13 @@ internal fun LazyListScope.settingsFooterContent(isTablet: Boolean) {
             )
             Text(
                 text = stringResource(Res.string.compose_about_made_with),
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "made by Ali Hadi",
                 modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

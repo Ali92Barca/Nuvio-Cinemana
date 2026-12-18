@@ -10,6 +10,7 @@ internal object SkipIntroApi {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private const val ANISKIP_BASE = "https://api.aniskip.com/v2/"
+    private const val ARM_BASE = "https://arm.haglund.dev/api/v2/"
     private const val ANIMESKIP_BASE = "https://api.anime-skip.com/"
 
     // --- IntroDb ---
@@ -115,6 +116,18 @@ internal object SkipIntroApi {
         }
     }
 
+
+    suspend fun resolveImdbToAll(imdbId: String): List<ArmEntry> {
+        val url = "${ARM_BASE}imdb?id=$imdbId&include=myanimelist,anilist,kitsu"
+        return try { json.decodeFromString<List<ArmEntry>>(httpGetText(url)) } catch (_: Exception) { emptyList() }
+    }
+    suspend fun resolveMalToAnilist(malId: String): ArmEntry? = resolveArm("ids?source=myanimelist&id=$malId&include=anilist")
+    suspend fun resolveKitsuToMal(kitsuId: String): ArmEntry? = resolveArm("ids?source=kitsu&id=$kitsuId&include=myanimelist")
+    suspend fun resolveKitsuToAnilist(kitsuId: String): ArmEntry? = resolveArm("ids?source=kitsu&id=$kitsuId&include=anilist")
+    private suspend fun resolveArm(path: String): ArmEntry? {
+        return try { json.decodeFromString<ArmEntry>(httpGetText(ARM_BASE + path)) } catch (_: Exception) { null }
+    }
+
     // --- Anime-Skip GraphQL ---
 
     suspend fun queryAnimeSkip(clientId: String, graphqlQuery: String): AnimeSkipGraphqlResponse? {
@@ -139,3 +152,11 @@ internal object SkipIntroApi {
 
 internal fun introDbMovieSegmentsUrl(baseUrl: String, imdbId: String): String =
     "${baseUrl.trimEnd('/')}/segments?imdb_id=$imdbId&is_movie=true"
+
+@kotlinx.serialization.Serializable
+data class ArmEntry(
+    @kotlinx.serialization.SerialName("myanimelist") val myanimelist: Int? = null,
+    @kotlinx.serialization.SerialName("anilist") val anilist: Int? = null,
+    @kotlinx.serialization.SerialName("kitsu") val kitsu: Int? = null,
+    @kotlinx.serialization.SerialName("imdb") val imdb: String? = null,
+)

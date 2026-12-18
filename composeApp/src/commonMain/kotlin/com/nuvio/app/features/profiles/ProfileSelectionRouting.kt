@@ -22,6 +22,29 @@ internal fun rememberedStartup(
     return if (profile.pinEnabled) RememberedStartup.Unlock(profile) else RememberedStartup.Enter(profile)
 }
 
+/**
+ * Which profile stays active after a sync/startup refresh. A profile the
+ * user already selected is never replaced by the first profile just
+ * because a refresh arrived without it (partial/transient server list);
+ * selection only falls back when there was no prior selection, or the
+ * selected profile is genuinely gone and no stale copy remains.
+ */
+internal fun resolveActiveProfile(
+    profiles: List<NuvioProfile>,
+    preservedIndex: Int,
+    hasEverSelectedProfile: Boolean,
+    previousActive: NuvioProfile?,
+): NuvioProfile? {
+    profiles.find { it.profileIndex == preservedIndex }?.let { return it }
+    if (hasEverSelectedProfile) {
+        previousActive?.takeIf { it.profileIndex == preservedIndex }?.let { return it }
+        // Selected profile absent from a non-empty refresh and no stale
+        // copy: it was deleted, so fall back to the first remaining.
+        return profiles.firstOrNull()
+    }
+    return profiles.firstOrNull()
+}
+
 internal fun routeProfileSelection(
     profile: NuvioProfile,
     isEditMode: Boolean,

@@ -77,6 +77,32 @@ internal fun SimklSyncSnapshot.withRating(
     )
 }
 
+internal fun SimklSyncSnapshot.withEntryMetadata(
+    media: TrackingMediaReference,
+    status: com.nuvio.app.features.tracking.TrackingListStatus,
+    score: Int?,
+    memo: SimklMemo,
+): SimklSyncSnapshot? {
+    val entry = ratingEntry(media) ?: return null
+    val simklStatus = SimklListStatus.entries.firstOrNull { it.apiValue == status.wireValue }
+    return copy(
+        entries = entries.map { candidate ->
+            if (candidate === entry) {
+                candidate.copy(
+                    status = simklStatus ?: candidate.status,
+                    userRating = score,
+                    memo = SimklMemo(
+                        text = memo.text?.trim()?.takeIf(String::isNotEmpty),
+                        isPrivate = memo.isPrivate,
+                    ),
+                )
+            } else {
+                candidate
+            }
+        },
+    )
+}
+
 internal fun buildSimklRatingBody(
     media: TrackingMediaReference,
     entry: SimklLibraryEntry?,

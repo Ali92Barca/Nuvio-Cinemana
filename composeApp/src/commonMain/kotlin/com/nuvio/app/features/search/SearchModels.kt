@@ -34,6 +34,7 @@ data class DiscoverCatalogOption(
     val catalogName: String,
     val genreOptions: List<String> = emptyList(),
     val genreRequired: Boolean = false,
+    val extraFilters: Map<String, List<String>> = emptyMap(),
     val supportsPagination: Boolean = false,
     val server: CatalogTarget.Server? = null,
 )
@@ -44,6 +45,10 @@ data class DiscoverUiState(
     val catalogOptions: List<DiscoverCatalogOption> = emptyList(),
     val selectedCatalogKey: String? = null,
     val selectedGenre: String? = null,
+    val extraSelections: Map<String, String> = emptyMap(),
+    val extraCatalogKey: String? = null,
+    val cinemanaLanguagesKey: String? = null,
+    val cinemanaLanguages: Map<String, String> = emptyMap(),
     val items: List<MetaPreview> = emptyList(),
     val isLoading: Boolean = false,
     val nextSkip: Int? = null,

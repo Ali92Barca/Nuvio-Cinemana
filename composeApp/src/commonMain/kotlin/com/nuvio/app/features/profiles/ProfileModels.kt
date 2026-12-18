@@ -25,6 +25,9 @@ data class NuvioProfile(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("profile_background_id") val profileBackgroundId: String? = null,
     @SerialName("profile_background_url") val profileBackgroundUrl: String? = null,
+    // Legacy Test 8 field name; migrated into profileBackgroundUrl on load so
+    // existing on-device backgrounds are not wiped by the rename.
+    @SerialName("background_url") val legacyBackgroundUrl: String? = null,
     @SerialName("uses_primary_addons") val usesPrimaryAddons: Boolean = false,
     @SerialName("uses_primary_plugins") val usesPrimaryPlugins: Boolean = false,
     @SerialName("pin_enabled") val pinEnabled: Boolean = false,
@@ -116,3 +119,25 @@ fun String.isValidAvatarUrl(): Boolean {
 fun profileAvatarImageUrl(profile: NuvioProfile, avatar: AvatarCatalogItem?): String? =
     normalizedAvatarUrl(profile.avatarUrl)
         ?: avatar?.let(::avatarImageUrl)
+
+fun NuvioProfile.withLegacyBackground(): NuvioProfile =
+    if (profileBackgroundUrl.isNullOrBlank() && !legacyBackgroundUrl.isNullOrBlank()) {
+        copy(profileBackgroundUrl = legacyBackgroundUrl)
+    } else {
+        this
+    }
+
+/** Remote pull must never wipe local-only avatar/background pictures. */
+fun mergeProfilePictures(remote: List<NuvioProfile>, local: List<NuvioProfile>): List<NuvioProfile> {
+    val localByIndex = local.associateBy { it.profileIndex }
+    return remote.map { profile ->
+        val localProfile = localByIndex[profile.profileIndex]?.withLegacyBackground()
+            ?: return@map profile.withLegacyBackground()
+        profile.copy(
+            avatarId = profile.avatarId ?: localProfile.avatarId,
+            avatarUrl = profile.avatarUrl ?: localProfile.avatarUrl,
+            profileBackgroundId = profile.profileBackgroundId ?: localProfile.profileBackgroundId,
+            profileBackgroundUrl = profile.profileBackgroundUrl ?: localProfile.profileBackgroundUrl,
+        ).withLegacyBackground()
+    }
+}

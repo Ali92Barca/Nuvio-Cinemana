@@ -60,6 +60,11 @@ object TmdbService {
         val imdbId = body.imdbId?.trim()?.takeIf(String::isNotBlank) ?: return null
 
         cacheMutex.withLock {
+            if (normalizeMediaType(mediaType) == "movie") {
+                com.nuvio.app.features.watchprogress.VerifiedMovieAliases.rememberPublic(imdbId, tmdbId)
+            } else {
+                com.nuvio.app.features.watchprogress.VerifiedSeriesRoutes.learnPublic(tmdbId, imdbId)
+            }
             tmdbToImdbCache[cacheKey] = imdbId
             imdbToTmdbCache["$imdbId:${normalizeMediaType(mediaType)}"] = tmdbId.toString()
         }
@@ -87,6 +92,11 @@ object TmdbService {
 
         if (resultId != null) {
             cacheMutex.withLock {
+                if (normalizedType == "movie") {
+                    com.nuvio.app.features.watchprogress.VerifiedMovieAliases.rememberPublic(imdbId, resultId.toIntOrNull())
+                } else {
+                    resultId.toIntOrNull()?.let { com.nuvio.app.features.watchprogress.VerifiedSeriesRoutes.learnPublic(it, imdbId) }
+                }
                 imdbToTmdbCache[cacheKey] = resultId
                 tmdbToImdbCache["$resultId:$normalizedType"] = imdbId
             }

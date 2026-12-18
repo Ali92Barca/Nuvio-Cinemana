@@ -55,12 +55,24 @@ object StreamParser {
                 addonLogo = addonLogo,
                 streamType = normalizeStreamType(obj.string("type")),
                 clientResolve = clientResolve,
-                externalSubtitles = obj.subtitles(),
+                sceneSkipData = obj.string("sceneSkipData")?.takeIf {
+                    addonId.substringAfter("addon:").substringBefore(':') in
+                        setOf("org.nuvio.cinemana.builtin", "org.nuvio.cee")
+                },
+                externalSubtitles = if (addonId == "org.nuvio.cinemana.builtin" || addonId.startsWith("addon:org.nuvio.cinemana.builtin:")) {
+                    (obj["subtitles"] as? JsonArray)?.mapNotNull { value ->
+                        val track = value as? JsonObject ?: return@mapNotNull null
+                        val trackUrl = track.string("url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                            ?: return@mapNotNull null
+                        StreamSubtitle(trackUrl, track.string("lang") ?: "und", track.string("name"))
+                    }.orEmpty()
+                } else obj.subtitles(),
                 nzbUrl = nzbUrl,
                 nzbServers = obj.stringList("servers"),
                 fileMustInclude = obj.string("fileMustInclude"),
                 behaviorHints = StreamBehaviorHints(
                     bingeGroup = hintsObj?.string("bingeGroup"),
+                    qualityGroup = hintsObj?.string("qualityGroup"),
                     notWebReady = (hintsObj?.boolean("notWebReady") ?: false) || proxyHeaders != null,
                     videoHash = hintsObj?.string("videoHash"),
                     videoSize = hintsObj?.long("videoSize"),

@@ -66,11 +66,13 @@ import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.NuvioBottomSheetActionRow
 import com.nuvio.app.core.ui.NuvioBottomSheetDivider
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
+import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
+import com.nuvio.app.features.downloads.DownloadSubtitlePickerSheet
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,14 +88,18 @@ import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsRepository
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.servers.serverDownloadMessage
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import com.nuvio.app.features.watchprogress.resolveProgressForVideo
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watched.watchedItemKeys
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
@@ -162,11 +168,36 @@ fun StreamsScreen(
     remember {
         DownloadsRepository.ensureLoaded()
     }
+    val enhancedSettings by remember {
+        NuvioEnhancedSettingsRepository.ensureLoaded()
+        NuvioEnhancedSettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val sourcePreferences by remember {
+        StreamSourcePreferencesRepository.ensureLoaded()
+        StreamSourcePreferencesRepository.uiState
+    }.collectAsStateWithLifecycle()
+    var sourcePinTarget by remember(videoId) { mutableStateOf<AddonStreamGroup?>(null) }
+    var sourceUnpinTarget by remember(videoId) { mutableStateOf<AddonStreamGroup?>(null) }
+    val activePinnedSourceIds = if (enhancedSettings.streamSourcePinningEnabled) {
+        sourcePreferences.pinnedSources.map { it.id }
+    } else {
+        emptyList()
+    }
     val isEpisode = seasonNumber != null && episodeNumber != null
     val clipboardManager = LocalClipboardManager.current
     val streamLinkCopiedText = stringResource(Res.string.streams_link_copied)
     val noDirectStreamLinkText = stringResource(Res.string.streams_no_direct_link)
     var streamActionsTarget by remember(videoId) { mutableStateOf<StreamItem?>(null) }
+    var downloadSubtitleTarget by remember(videoId) { mutableStateOf<StreamItem?>(null) }
+    var pendingResolvedDownload by remember(videoId) {
+        mutableStateOf<Deferred<StreamItem?>?>(null)
+    }
+    var downloadChoiceMade by remember(videoId) { mutableStateOf(false) }
+    val orderedUiState = orderedSourcesWithDownload(
+        uiState, parentMetaId, videoId, seasonNumber, episodeNumber,
+        stringResource(Res.string.stream_source_downloads),
+        pinnedSourceIds = activePinnedSourceIds,
+    )
     val downloadScope = rememberCoroutineScope()
     var preferredFilterApplied by remember(videoId) { mutableStateOf(false) }
     val episodeProgress = watchProgressUiState.progressForVideo(
@@ -253,7 +284,11 @@ fun StreamsScreen(
                 seasonNumber = seasonNumber,
                 episodeNumber = episodeNumber,
                 episodeTitle = episodeTitle,
-                uiState = uiState,
+                uiState = orderedUiState,
+                pinnedSourceIds = activePinnedSourceIds,
+                sourcePinningEnabled = enhancedSettings.streamSourcePinningEnabled,
+                onSourcePinRequested = { group -> sourcePinTarget = group },
+                onSourceUnpinRequested = { group -> sourceUnpinTarget = group },
                 debridEnabled = debridSettings.canResolvePlayableLinks,
                 appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks && !debridSettings.hasCustomStreamFormatting,
                 resumePositionMs = effectiveResumePositionMs,
@@ -275,7 +310,11 @@ fun StreamsScreen(
                 episodeNumber = episodeNumber,
                 episodeTitle = episodeTitle,
                 blurEpisodeThumbnail = blurEpisodeThumbnail,
-                uiState = uiState,
+                uiState = orderedUiState,
+                pinnedSourceIds = activePinnedSourceIds,
+                sourcePinningEnabled = enhancedSettings.streamSourcePinningEnabled,
+                onSourcePinRequested = { group -> sourcePinTarget = group },
+                onSourceUnpinRequested = { group -> sourceUnpinTarget = group },
                 debridEnabled = debridSettings.canResolvePlayableLinks,
                 appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks && !debridSettings.hasCustomStreamFormatting,
                 resumePositionMs = effectiveResumePositionMs,
@@ -304,6 +343,48 @@ fun StreamsScreen(
                 contentColor = MaterialTheme.colorScheme.onBackground,
             )
         }
+
+        val pinTarget = sourcePinTarget
+        NuvioStatusModal(
+            title = stringResource(Res.string.streams_pin_source_title),
+            message = stringResource(
+                Res.string.streams_pin_source_message,
+                pinTarget?.addonName.orEmpty(),
+            ),
+            isVisible = pinTarget != null,
+            confirmText = stringResource(Res.string.streams_pin_source_confirm),
+            dismissText = stringResource(Res.string.action_cancel),
+            onConfirm = {
+                val target = sourcePinTarget
+                if (target != null) {
+                    StreamSourcePreferencesRepository.pinSource(
+                        sourceId = target.addonId,
+                        sourceName = target.addonName,
+                    )
+                }
+                sourcePinTarget = null
+            },
+            onDismiss = { sourcePinTarget = null },
+        )
+        val unpinTarget = sourceUnpinTarget
+        NuvioStatusModal(
+            title = stringResource(Res.string.streams_unpin_source_title),
+            message = stringResource(
+                Res.string.streams_unpin_source_message,
+                unpinTarget?.addonName.orEmpty(),
+            ),
+            isVisible = unpinTarget != null,
+            confirmText = stringResource(Res.string.streams_unpin_source_confirm),
+            dismissText = stringResource(Res.string.action_cancel),
+            onConfirm = {
+                val target = sourceUnpinTarget
+                if (target != null) {
+                    StreamSourcePreferencesRepository.unpinSource(target.addonId)
+                }
+                sourceUnpinTarget = null
+            },
+            onDismiss = { sourceUnpinTarget = null },
+        )
 
 
         StreamActionsSheet(
@@ -345,55 +426,41 @@ fun StreamsScreen(
                 }
             },
             onDownload = { stream ->
-                fun enqueueDownload(downloadStream: StreamItem) {
-                    val result = DownloadsRepository.enqueueFromStream(
-                        contentType = type,
-                        videoId = videoId,
-                        parentMetaId = parentMetaId,
-                        parentMetaType = parentMetaType,
-                        title = title,
-                        logo = logo,
-                        poster = poster,
-                        background = background,
-                        seasonNumber = seasonNumber,
-                        episodeNumber = episodeNumber,
-                        episodeTitle = episodeTitle,
-                        episodeThumbnail = episodeThumbnail,
-                        stream = downloadStream,
-                    )
-                    NuvioToastController.show(result.toastMessage())
-                }
-                if (stream.needsServerPreparation) {
-                    downloadScope.launch {
-                        val prepared = try {
+                // Open the subtitle picker immediately; server preparation /
+                // debrid resolution and external subtitle fetching run in
+                // parallel while it is open.
+                downloadChoiceMade = false
+                downloadSubtitleTarget = stream
+                pendingResolvedDownload = when {
+                    stream.needsServerPreparation -> downloadScope.async {
+                        try {
                             ServerStreams.prepareDownload(stream)
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Throwable) {
                             NuvioToastController.show(error.serverDownloadMessage())
-                            return@launch
+                            null
                         }
-                        enqueueDownload(prepared)
                     }
-                } else if (DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) {
-                    downloadScope.launch {
-                        val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
-                            stream = stream,
-                            season = seasonNumber,
-                            episode = episodeNumber,
-                        )
-                        when (resolved) {
-                            is DirectDebridPlayableResult.Success -> enqueueDownload(resolved.stream)
-                            else -> {
-                                val message = resolved.toastMessage()
-                                if (message != null) {
-                                    NuvioToastController.show(message)
+                    DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream) ->
+                        downloadScope.async {
+                            when (
+                                val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
+                                    stream = stream,
+                                    season = seasonNumber,
+                                    episode = episodeNumber,
+                                )
+                            ) {
+                                is DirectDebridPlayableResult.Success -> resolved.stream
+                                else -> {
+                                    resolved.toastMessage()?.let { message ->
+                                        NuvioToastController.show(message)
+                                    }
+                                    null
                                 }
                             }
                         }
-                    }
-                } else {
-                    enqueueDownload(stream)
+                    else -> null
                 }
             },
             onOpen = { stream, openExternally ->
@@ -405,6 +472,51 @@ fun StreamsScreen(
                 )
             },
         )
+
+        downloadSubtitleTarget?.let { downloadStream ->
+            DownloadSubtitlePickerSheet(
+                type = type,
+                videoId = videoId,
+                primaryLanguage = playerSettings.preferredSubtitleLanguage,
+                secondaryLanguage = playerSettings.secondaryPreferredSubtitleLanguage,
+                onDismiss = {
+                    if (!downloadChoiceMade) {
+                        pendingResolvedDownload?.cancel()
+                    }
+                    pendingResolvedDownload = null
+                    downloadSubtitleTarget = null
+                },
+                onSelected = { selectedSubtitle ->
+                    downloadChoiceMade = true
+                    val pending = pendingResolvedDownload
+                    downloadScope.launch {
+                        // A pending resolution that failed yields null and
+                        // must not fall back to the unresolved stream.
+                        val streamToDownload = if (pending != null) pending.await() else downloadStream
+                        if (streamToDownload != null) {
+                            val result = DownloadsRepository.enqueueFromStream(
+                                contentType = type,
+                                videoId = videoId,
+                                parentMetaId = parentMetaId,
+                                parentMetaType = parentMetaType,
+                                title = title,
+                                logo = logo,
+                                poster = poster,
+                                background = background,
+                                seasonNumber = seasonNumber,
+                                episodeNumber = episodeNumber,
+                                episodeTitle = episodeTitle,
+                                episodeThumbnail = episodeThumbnail,
+                                stream = streamToDownload,
+                                selectedExternalSubtitle = selectedSubtitle,
+                                subtitleSelectionMade = true,
+                            )
+                            NuvioToastController.show(result.toastMessage())
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -420,6 +532,10 @@ private fun MobileStreamsLayout(
     episodeTitle: String?,
     blurEpisodeThumbnail: Boolean,
     uiState: StreamsUiState,
+    pinnedSourceIds: List<String> = emptyList(),
+    sourcePinningEnabled: Boolean = false,
+    onSourcePinRequested: (AddonStreamGroup) -> Unit = {},
+    onSourceUnpinRequested: (AddonStreamGroup) -> Unit = {},
     debridEnabled: Boolean,
     appendInstantServiceToDefaultName: Boolean,
     resumePositionMs: Long?,
@@ -468,6 +584,10 @@ private fun MobileStreamsLayout(
                 ProviderFilterRow(
                     groups = uiState.groups,
                     selectedFilter = uiState.selectedFilter,
+                    pinnedSourceIds = pinnedSourceIds,
+                    sourcePinningEnabled = sourcePinningEnabled,
+                    onSourcePinRequested = onSourcePinRequested,
+                    onSourceUnpinRequested = onSourceUnpinRequested,
                     onFilterSelected = { addonId -> StreamsRepository.selectFilter(addonId) },
                     onRefresh = onRefresh,
                 )

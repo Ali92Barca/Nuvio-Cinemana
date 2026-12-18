@@ -40,6 +40,7 @@ internal fun LazyListScope.discoverContent(
     onRetry: (() -> Unit)? = null,
     watchedKeys: Set<String> = emptySet(),
     fullyWatchedSeriesKeys: Set<String> = emptySet(),
+    identityRevision: Int = 0,
     onPosterClick: ((MetaPreview) -> Unit)? = null,
     onPosterLongClick: ((MetaPreview) -> Unit)? = null,
 ) {
@@ -175,6 +176,25 @@ private fun DiscoverFilterRow(
                 onGenreSelected(option.key.ifBlank { null })
             },
         )
+        val cinemanaLanguageKey = state.cinemanaLanguageKey()
+        androidx.compose.runtime.LaunchedEffect(cinemanaLanguageKey) {
+            if (cinemanaLanguageKey != null) SearchRepository.loadCinemanaDiscoverLanguages(cinemanaLanguageKey)
+        }
+        state.providerExtraOptions().forEach { (name, values) ->
+            val value = state.extraSelections[name].takeIf { state.extraCatalogKey == selectedCatalog?.key }
+            val title = if (name == "year") stringResource(Res.string.cee_filter_year)
+                else if (name == "sort") stringResource(Res.string.cee_filter_sort)
+                else stringResource(Res.string.cee_filter_language)
+            NuvioDropdownChip(
+                title = title,
+                label = state.providerExtraLabel(name, value) ?: title,
+                selectedKey = value.orEmpty(),
+                options = listOf(NuvioDropdownOption(key = "", label = stringResource(Res.string.cee_filter_default))) +
+                    values.map { NuvioDropdownOption(key = it, label = state.providerExtraLabel(name, it) ?: it) },
+                enabled = true,
+                onSelected = { SearchRepository.selectDiscoverExtra(name, it.key.ifBlank { null }) },
+            )
+        }
     }
 }
 

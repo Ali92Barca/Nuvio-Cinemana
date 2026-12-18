@@ -28,6 +28,8 @@ data class SimklAuthUiState(
     val tokenExpiresAtEpochMs: Long? = null,
     val pendingAuthorizationStartedAtEpochMs: Long? = null,
     val error: SimklAuthError? = null,
+    val pinCode: String? = null,
+    val manualClientId: String = "",
 )
 
 @Serializable

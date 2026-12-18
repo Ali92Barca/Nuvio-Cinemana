@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -48,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.settings.NuvioSubtitleSelectorStyle
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.addon_title
@@ -62,8 +66,9 @@ import nuvio.composeapp.generated.resources.subtitle_language_unknown
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun SubtitleModal(
+internal fun SubtitleModal(
     visible: Boolean,
+    selectorStyle: NuvioSubtitleSelectorStyle = NuvioSubtitleSelectorStyle.Nuvio,
     subtitleTracks: List<SubtitleTrack>,
     selectedSubtitleIndex: Int,
     addonSubtitles: List<AddonSubtitle>,
@@ -87,6 +92,32 @@ fun SubtitleModal(
     modifier: Modifier = Modifier,
     supportsAssStyleCustomization: Boolean = false,
 ) {
+    if (selectorStyle == NuvioSubtitleSelectorStyle.Enhanced) {
+        EnhancedSubtitleSelectorModal(
+            visible = visible,
+            subtitleTracks = subtitleTracks,
+            selectedSubtitleIndex = selectedSubtitleIndex,
+            addonSubtitles = addonSubtitles,
+            selectedAddonSubtitleId = selectedAddonSubtitleId,
+            isLoadingAddonSubtitles = isLoadingAddonSubtitles,
+            subtitleStyle = subtitleStyle,
+            subtitleDelayMs = subtitleDelayMs,
+            selectedAddonSubtitle = selectedAddonSubtitle,
+            subtitleAutoSyncState = subtitleAutoSyncState,
+            onBuiltInTrackSelected = onBuiltInTrackSelected,
+            onAddonSubtitleSelected = onAddonSubtitleSelected,
+            onStyleChanged = onStyleChanged,
+            onSubtitleDelayChanged = onSubtitleDelayChanged,
+            onSubtitleDelayReset = onSubtitleDelayReset,
+            onAutoSyncCapture = onAutoSyncCapture,
+            onAutoSyncCueSelected = onAutoSyncCueSelected,
+            onAutoSyncReload = onAutoSyncReload,
+            onDismiss = onDismiss,
+            modifier = modifier,
+            supportsAssStyleCustomization = supportsAssStyleCustomization,
+        )
+        return
+    }
     val effectiveSelectedAddonSubtitle = selectedAddonSubtitle
         ?: addonSubtitles.findSelectedAddon(selectedAddonSubtitleId)
     val playbackLanguageKey = selectedSubtitleLanguageKey(
@@ -439,12 +470,21 @@ private fun SubtitleOptionRow(
         }
     }
 
+    val requestTranslation = LocalGeminiSubtitleRequest.current
+    val requestEmbedded = LocalGeminiEmbeddedRequest.current
+    val translate = when (option) {
+        is SubtitleSelectionOption.BuiltIn ->
+            requestEmbedded?.let { request -> { request(option.track) } }
+        is SubtitleSelectionOption.Addon ->
+            requestTranslation?.takeIf { option.subtitle.isGeminiTextSource() }
+                ?.let { request -> { request(option.subtitle) } }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) tokens.colors.accent else Color.Transparent)
-            .clickableIncludingFlingStop(onClick = onClick)
+            .geminiSubtitlePress(option.id, title, onClick, translate)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -581,4 +621,200 @@ private suspend fun LazyListState.scrollItemIntoViewIfNeeded(targetIndex: Int) {
     if (targetIndex < 0) return
     if (layoutInfo.visibleItemsInfo.any { it.index == targetIndex }) return
     scrollToItem(targetIndex)
+}
+
+/**
+ * Enhanced selector style: centered-card presentation with Built-in / Add-ons / Style
+ * tabs, adapted to the official callbacks. The Style tab reuses the official style panel,
+ * so delay and auto-sync stay reachable; only the official language-rail grouping differs.
+ */
+@Composable
+private fun EnhancedSubtitleSelectorModal(
+    visible: Boolean,
+    subtitleTracks: List<SubtitleTrack>,
+    selectedSubtitleIndex: Int,
+    addonSubtitles: List<AddonSubtitle>,
+    selectedAddonSubtitleId: String?,
+    isLoadingAddonSubtitles: Boolean,
+    subtitleStyle: SubtitleStyleState,
+    subtitleDelayMs: Int,
+    selectedAddonSubtitle: AddonSubtitle?,
+    subtitleAutoSyncState: SubtitleAutoSyncUiState,
+    onBuiltInTrackSelected: (Int) -> Unit,
+    onAddonSubtitleSelected: (AddonSubtitle) -> Unit,
+    onStyleChanged: (SubtitleStyleState) -> Unit,
+    onSubtitleDelayChanged: (Int) -> Unit,
+    onSubtitleDelayReset: () -> Unit,
+    onAutoSyncCapture: () -> Unit,
+    onAutoSyncCueSelected: (SubtitleSyncCue) -> Unit,
+    onAutoSyncReload: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    supportsAssStyleCustomization: Boolean = false,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var tab by remember(visible) { mutableStateOf(0) }
+    AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = onDismiss,
+                )
+                .background(colorScheme.scrim.copy(alpha = 0.52f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth(0.94f)
+                    .heightIn(max = 660.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colorScheme.surface.copy(alpha = 0.96f))
+                    .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.8f), RoundedCornerShape(24.dp))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = {},
+                    )
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(Res.string.compose_player_subtitles),
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        stringResource(Res.string.compose_player_built_in),
+                        stringResource(Res.string.addon_title),
+                        stringResource(Res.string.compose_player_style),
+                    ).forEachIndexed { index, label ->
+                        val selected = tab == index
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (selected) colorScheme.primaryContainer
+                                    else colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                )
+                                .clickable { tab = index }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (tab) {
+                        0 -> {
+                            EnhancedSubtitleRow(
+                                label = stringResource(Res.string.compose_player_none),
+                                selected = selectedSubtitleIndex < 0 && selectedAddonSubtitleId == null,
+                                onClick = { onBuiltInTrackSelected(-1) },
+                            )
+                            if (subtitleTracks.isEmpty()) {
+                                Text(
+                                    text = stringResource(Res.string.compose_player_no_subtitles_found),
+                                    color = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 16.dp),
+                                )
+                            }
+                            subtitleTracks.forEach { track ->
+                                EnhancedSubtitleRow(
+                                    label = localizedTrackDisplayName(track.label, track.language, track.index),
+                                    selected = track.index == selectedSubtitleIndex && selectedAddonSubtitleId == null,
+                                    onClick = { onBuiltInTrackSelected(track.index) },
+                                )
+                            }
+                        }
+                        1 -> {
+                            if (addonSubtitles.isEmpty()) {
+                                Text(
+                                    text = stringResource(Res.string.compose_player_no_subtitles_found),
+                                    color = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 16.dp),
+                                )
+                            }
+                            addonSubtitles.forEach { addon ->
+                                EnhancedSubtitleRow(
+                                    label = listOfNotNull(
+                                        addon.addonName?.takeIf { it.isNotBlank() }?.let { "[$it]" },
+                                        addon.display,
+                                    ).joinToString(" "),
+                                    selected = addon.selectionKey == selectedAddonSubtitleId,
+                                    onClick = { onAddonSubtitleSelected(addon) },
+                                )
+                            }
+                            if (isLoadingAddonSubtitles) {
+                                PlayerModalLoading(modifier = Modifier.padding(vertical = 12.dp))
+                            }
+                        }
+                        else -> SubtitleStylePanel(
+                            style = subtitleStyle,
+                            subtitleDelayMs = subtitleDelayMs,
+                            selectedAddonSubtitle = selectedAddonSubtitle,
+                            subtitleAutoSyncState = subtitleAutoSyncState,
+                            isCompact = false,
+                            showHeader = false,
+                            supportsAssStyleCustomization = supportsAssStyleCustomization,
+                            onStyleChanged = onStyleChanged,
+                            onSubtitleDelayChanged = onSubtitleDelayChanged,
+                            onSubtitleDelayReset = onSubtitleDelayReset,
+                            onAutoSyncCapture = onAutoSyncCapture,
+                            onAutoSyncCueSelected = onAutoSyncCueSelected,
+                            onAutoSyncReload = onAutoSyncReload,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EnhancedSubtitleRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) colorScheme.primaryContainer
+                else colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
 }
