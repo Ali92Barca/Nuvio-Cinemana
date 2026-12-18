@@ -21,6 +21,7 @@ object TrackingScrobbleCoordinator {
         event: TrackingScrobbleEvent,
     ): List<TrackingScrobbleFailure> {
         if (profileId != ProfileRepository.activeProfileId) return emptyList()
+        com.nuvio.app.features.bingers.BingersPlatform.onScrobble(profileId, action, event)
         TrackingProviderRegistry.ensureLoaded()
         val failures = dispatchTrackingScrobble(
             scrobblers = TrackingProviderRegistry.connectedScrobblers(),

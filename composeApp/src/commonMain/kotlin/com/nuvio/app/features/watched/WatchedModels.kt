@@ -105,13 +105,11 @@ internal fun watchedItemKeys(
     id: String,
     season: Int? = null,
     episode: Int? = null,
-): Set<String> = watchedItemTypeAliases(type).mapTo(linkedSetOf()) { alias ->
-    watchedItemKey(
-        type = alias,
-        id = id,
-        season = season,
-        episode = episode,
-    )
+): Set<String> = buildSet {
+    val coordinates = com.nuvio.app.features.watchprogress.verifiedWatchedCoordinates(id, season, episode, movie = type.trim().lowercase() in setOf("movie", "film"))
+    for (alias in watchedItemTypeAliases(type)) for (coordinate in coordinates) {
+        add(watchedItemKey(alias, coordinate.id, coordinate.season, coordinate.episode))
+    }
 }
 
 private const val CompactWatchedTimestampMin = 19000101000000L

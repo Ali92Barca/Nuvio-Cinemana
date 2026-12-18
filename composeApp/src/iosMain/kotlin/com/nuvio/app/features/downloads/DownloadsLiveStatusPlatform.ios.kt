@@ -64,6 +64,7 @@ internal actual object DownloadsLiveStatusPlatform {
 
     private fun statusPriority(status: DownloadStatus): Int = when (status) {
         DownloadStatus.Downloading -> 0
+        DownloadStatus.Waiting -> 1
         DownloadStatus.Paused -> 1
         DownloadStatus.Failed -> 2
         DownloadStatus.Completed -> 3

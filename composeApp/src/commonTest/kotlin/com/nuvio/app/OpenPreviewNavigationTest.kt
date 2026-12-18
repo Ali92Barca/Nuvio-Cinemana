@@ -3,6 +3,7 @@ package com.nuvio.app
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.navigation.DetailEpisodeFocus
 import com.nuvio.app.navigation.DetailRoute
 import com.nuvio.app.navigation.NuvioNavigator
 import kotlin.test.Test
@@ -78,6 +79,45 @@ class OpenPreviewNavigationTest {
             listOf<NavKey>(ironMan, DetailRoute(type = "movie", id = "tt1228705", title = "Iron Man 2")),
             backStack.toList(),
         )
+    }
+
+    @Test
+    fun friendEpisodeTapPushesDetailRouteWithExactEpisodeFocus() {
+        val backStack = NavBackStack<NavKey>(DetailRoute(type = "series", id = "tt0903747", title = "Other"))
+        val navigator = NuvioNavigator(backStack)
+        val focus = DetailEpisodeFocus(videoId = "tt1234567:2:5", seasonNumber = 2, episodeNumber = 5)
+
+        navigator.openPreview(
+            MetaPreview(id = "tt1234567", type = "series", name = "Show", episodeFocus = focus),
+        )
+
+        assertEquals(
+            DetailRoute(type = "series", id = "tt1234567", title = "Show", episodeFocus = focus),
+            backStack.last(),
+        )
+    }
+
+    @Test
+    fun sameShowWithDifferentEpisodeFocusIsNotADuplicate() {
+        val first = DetailRoute(
+            type = "series",
+            id = "tt1234567",
+            title = "Show",
+            episodeFocus = DetailEpisodeFocus("tt1234567:1:1", 1, 1),
+        )
+        val backStack = NavBackStack<NavKey>(first)
+        val navigator = NuvioNavigator(backStack)
+        val secondFocus = DetailEpisodeFocus("tt1234567:2:5", 2, 5)
+
+        navigator.openPreview(
+            MetaPreview(id = "tt1234567", type = "series", name = "Show", episodeFocus = secondFocus),
+        )
+        // Reopening the exact same episode still does not stack a duplicate.
+        navigator.openPreview(
+            MetaPreview(id = "tt1234567", type = "series", name = "Show", episodeFocus = secondFocus),
+        )
+
+        assertEquals(listOf<NavKey>(first, first.copy(episodeFocus = secondFocus)), backStack.toList())
     }
 
     @Test

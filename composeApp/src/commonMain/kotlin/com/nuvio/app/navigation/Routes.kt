@@ -31,6 +31,12 @@ sealed interface SettingsDestinationRoute : AppRoute {
 }
 
 @Serializable
+data object TraktFriendsRoute : AppRoute
+
+@Serializable
+data object LiveTvRoute : AppRoute
+
+@Serializable
 data object TabsRoute : AppRoute
 
 @Serializable

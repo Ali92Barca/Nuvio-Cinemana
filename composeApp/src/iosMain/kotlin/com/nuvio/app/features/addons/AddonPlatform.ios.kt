@@ -26,6 +26,7 @@ import org.jetbrains.compose.resources.getString
 import platform.Foundation.NSUserDefaults
 
 actual object AddonStorage {
+    actual fun bundledAddonUrls(): List<String> = emptyList()
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
 
@@ -143,6 +144,22 @@ actual suspend fun httpGetTextWithHeaders(
             }
             payload
         }
+
+actual suspend fun httpGetBytesWithHeaders(
+    url: String,
+    headers: Map<String, String>,
+    maxResponseBodyBytes: Int,
+): ByteArray {
+    val response = httpRequestRaw(
+        method = "GET",
+        url = url,
+        headers = headers,
+        body = "",
+        maxResponseBodyBytes = maxResponseBodyBytes.coerceAtLeast(0),
+    )
+    if (response.status !in 200..299) error("HTTP " + response.status)
+    return response.bodyBytes
+}
 
 actual suspend fun httpPostJsonWithHeaders(
     url: String,

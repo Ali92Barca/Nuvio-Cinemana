@@ -18,6 +18,8 @@ actual object ThemeSettingsStorage {
     private const val selectedAppLanguageKey = "selected_app_language"
     private const val navBarStyleKey = "nav_bar_style"
     private const val navBarGlowEnabledKey = "nav_bar_glow_enabled"
+    private const val friendsNavEnabledKey = "friends_nav_enabled"
+    private const val navBarSizeKey = "nav_bar_size"
     private val profileScopedSyncKeys = listOf(
         selectedThemeKey,
         customThemeColorsKey,
@@ -67,6 +69,37 @@ actual object ThemeSettingsStorage {
 
     actual fun saveNavBarGlowEnabled(enabled: Boolean) {
         NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(navBarGlowEnabledKey))
+    }
+
+    actual fun loadFriendsNavEnabled(): Boolean? {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of(friendsNavEnabledKey)
+        return if (defaults.objectForKey(key) != null) {
+            defaults.boolForKey(key)
+        } else {
+            null
+        }
+    }
+
+    actual fun saveFriendsNavEnabled(enabled: Boolean) {
+        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(friendsNavEnabledKey))
+    }
+
+    actual fun loadNavTabEnabled(tabKey: String): Boolean? {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of("nav_tab_enabled_$tabKey")
+        return if (defaults.objectForKey(key) != null) defaults.boolForKey(key) else null
+    }
+
+    actual fun saveNavTabEnabled(tabKey: String, enabled: Boolean) {
+        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of("nav_tab_enabled_$tabKey"))
+    }
+
+    actual fun loadNavBarSize(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(navBarSizeKey))
+
+    actual fun saveNavBarSize(sizeKey: String) {
+        NSUserDefaults.standardUserDefaults.setObject(sizeKey, forKey = ProfileScopedKey.of(navBarSizeKey))
     }
 
     actual fun loadLiquidGlassNativeTabBarEnabled(): Boolean? {

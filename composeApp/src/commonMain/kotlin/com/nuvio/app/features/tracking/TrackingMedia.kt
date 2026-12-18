@@ -51,6 +51,7 @@ data class TrackingEpisode(
     val tmdbId: Long? = null,
     val tvdbId: Long? = null,
     val usesTvdbSeasonMapping: Boolean = false,
+    val continuousProgressAfterRemoval: Int? = null,
 )
 
 data class TrackingCatalogReference(
@@ -148,6 +149,7 @@ fun buildTrackingMediaReference(
 ): TrackingMediaReference {
     val ids = parseTrackingExternalIds(parentMetaId)
         .mergeMissing(parseTrackingExternalIds(videoId))
+        .mergeMissing(if (parentMetaId == "cinemana-series:1196261") TrackingExternalIds(tmdb = 274556) else TrackingExternalIds())
     return TrackingMediaReference(
         kind = trackingMediaKind(contentType, ids),
         title = title?.trim()?.takeIf(String::isNotBlank),

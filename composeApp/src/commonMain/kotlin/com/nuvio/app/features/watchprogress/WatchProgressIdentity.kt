@@ -105,31 +105,87 @@ internal fun Collection<WatchProgressEntry>.resolveIdentityForUpsert(
     candidate: WatchProgressEntry,
 ): WatchProgressEntry {
     val logicalMatches = filter { existing ->
-        existing.parentMetaId == candidate.parentMetaId &&
-            existing.seasonNumber == candidate.seasonNumber &&
-            existing.episodeNumber == candidate.episodeNumber
+        if (existing.isMovieWork() && candidate.isMovieWork()) {
+            VerifiedMovieAliases.canonical(existing.parentMetaId.removePrefix("imdb:")) ==
+                VerifiedMovieAliases.canonical(candidate.parentMetaId.removePrefix("imdb:"))
+        } else {
+            verifiedPlaybackCoordinate(existing.parentMetaId, existing.seasonNumber, existing.episodeNumber) ==
+                verifiedPlaybackCoordinate(candidate.parentMetaId, candidate.seasonNumber, candidate.episodeNumber)
+        }
     }
     val existing = logicalMatches
         .filter { entry -> entry.videoId == candidate.videoId }
         .maxWithOrNull(watchProgressEntryFreshnessComparator)
         ?: logicalMatches.maxWithOrNull(watchProgressEntryFreshnessComparator)
     val progressKey = existing?.resolvedProgressKey() ?: candidate.resolvedProgressKey()
-    return candidate.copy(progressKey = progressKey)
+    return if (existing == null) candidate.copy(progressKey = progressKey) else candidate.copy(
+        progressKey = progressKey,
+        parentMetaId = existing.parentMetaId,
+        seasonNumber = existing.seasonNumber,
+        episodeNumber = existing.episodeNumber,
+    )
 }
+
+internal fun WatchProgressEntry.verifiedWorkCoordinate(): PlaybackWorkCoordinate? {
+    val coordinate = verifiedPlaybackCoordinate(parentMetaId, seasonNumber, episodeNumber)
+    if (isMovieWork()) {
+        val imdb = VerifiedMovieAliases.canonical(coordinate.id)
+        if (imdb.matches(Regex("tt[0-9]+"))) return coordinate.copy(id = imdb)
+    }
+    return coordinate.takeIf {
+        it.season != null && it.episode != null &&
+            (it.id.startsWith("tt") || it.id.startsWith("tmdb:tv:"))
+    }
+}
+
+private fun WatchProgressEntry.isMovieWork(): Boolean =
+    seasonNumber == null && episodeNumber == null &&
+        parentMetaType.trim().lowercase() in setOf("movie", "film")
 
 internal fun Collection<WatchProgressEntry>.resolveProgressForVideo(
     videoId: String,
     parentMetaId: String? = null,
     seasonNumber: Int? = null,
     episodeNumber: Int? = null,
+    parentMetaType: String? = null,
 ): WatchProgressEntry? {
+    if (seasonNumber == null && episodeNumber == null && !parentMetaId.isNullOrBlank() &&
+        parentMetaType?.trim()?.lowercase() in setOf("movie", "film")) {
+        val imdb = VerifiedMovieAliases.canonical(parentMetaId.removePrefix("imdb:"))
+        if (imdb.matches(Regex("tt[0-9]+"))) {
+            asSequence().filter { entry ->
+                entry.isMovieWork() && VerifiedMovieAliases.canonical(entry.parentMetaId.removePrefix("imdb:")) == imdb
+            }.maxWithOrNull(watchProgressEntryFreshnessComparator)?.let { return it }
+        }
+    }
+    if (!parentMetaId.isNullOrBlank()) {
+        val requested = verifiedPlaybackCoordinate(parentMetaId, seasonNumber, episodeNumber)
+        val shared = asSequence().filter { entry ->
+            verifiedPlaybackCoordinate(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber) == requested
+        }.toList()
+        if (shared.any { it.parentMetaId != parentMetaId }) {
+            return shared.maxWithOrNull(watchProgressEntryFreshnessComparator)
+        }
+    }
+    if (seasonNumber == null && episodeNumber == null && !parentMetaId.isNullOrBlank() &&
+        parentMetaType?.trim()?.lowercase() in setOf("movie", "film")) {
+        asSequence().filter { it.isMovieWork() && it.parentMetaId == parentMetaId }
+            .maxWithOrNull(watchProgressEntryFreshnessComparator)?.let { return it }
+    }
     val candidates = asSequence()
         .filter { entry -> entry.videoId == videoId }
         .filter { entry -> parentMetaId == null || entry.parentMetaId == parentMetaId }
         .filter { entry -> seasonNumber == null || entry.seasonNumber == seasonNumber }
         .filter { entry -> episodeNumber == null || entry.episodeNumber == episodeNumber }
         .toList()
-    if (candidates.isEmpty()) return null
+    if (candidates.isEmpty()) {
+        if (parentMetaId.isNullOrBlank() || seasonNumber == null || episodeNumber == null) return null
+        // A different playback ID can represent the same episode under the same parent.
+        return asSequence()
+            .filter { it.parentMetaId == parentMetaId }
+            .filter { it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber }
+            .maxWithOrNull(watchProgressEntryFreshnessComparator)
+    }
     val logicalIdentities = candidates.mapTo(mutableSetOf()) { entry ->
         Triple(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber)
     }

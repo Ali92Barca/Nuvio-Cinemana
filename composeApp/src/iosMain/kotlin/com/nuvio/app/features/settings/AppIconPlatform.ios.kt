@@ -17,6 +17,15 @@ internal actual object AppIconPlatform {
     actual val requiresCloseConfirmation: Boolean = false
 
     private const val selectedIconKey = "selected_app_icon"
+    private val legacyIconNames = listOf(
+        "IconEnhanced",
+        "IconMonochrome",
+        "IconNeon",
+        "IconGear",
+        "IconChrome",
+        "IconAurora",
+        "IconEmerald",
+    )
     private var pendingChange: CancellableContinuation<Boolean>? = null
 
     actual fun loadSelectedIconKey(): String? =
@@ -26,9 +35,9 @@ internal actual object AppIconPlatform {
         NSUserDefaults.standardUserDefaults.setObject(key, forKey = selectedIconKey)
     }
 
-    actual fun currentIconName(): String? = AppIconOption.entries
-        .mapNotNull(AppIconOption::platformName)
-        .firstOrNull { name -> NuvioIsCurrentAlternateAppIcon(name) }
+    actual fun currentIconName(): String? =
+        (AppIconOption.entries.mapNotNull(AppIconOption::platformName) + legacyIconNames)
+            .firstOrNull { name -> NuvioIsCurrentAlternateAppIcon(name) }
 
     actual suspend fun activateIcon(name: String?): Boolean {
         if (!NuvioSupportsAlternateAppIcons()) return false

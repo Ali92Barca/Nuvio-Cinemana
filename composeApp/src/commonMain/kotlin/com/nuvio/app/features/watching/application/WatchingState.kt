@@ -20,7 +20,8 @@ object WatchingState {
         item: MetaPreview,
         fullyWatchedSeriesKeys: Set<String> = emptySet(),
     ): Boolean {
-        val posterKeys = watchedItemKeys(type = item.type, id = item.id)
+        val posterKeys = listOfNotNull(item.id, item.imdbId).distinct()
+            .flatMap { watchedItemKeys(type = item.type, id = it) }
         if (posterKeys.any(watchedKeys::contains)) return true
         return item.type.isSeriesLikePosterType() && posterKeys.any(fullyWatchedSeriesKeys::contains)
     }

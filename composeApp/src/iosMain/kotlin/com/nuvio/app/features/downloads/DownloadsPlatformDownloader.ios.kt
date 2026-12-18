@@ -197,6 +197,11 @@ internal actual object DownloadsPlatformDownloader {
         }
     }
 
+    actual fun cacheSubtitleFiles(
+        subtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
+        companionBaseFileName: String,
+    ): List<com.nuvio.app.features.streams.StreamSubtitle> = subtitles
+
     actual fun openDownloadsDirectory(): Boolean {
         val url = NSURL.fileURLWithPath(downloadsDirectoryPath())
         UIApplication.sharedApplication.openURL(

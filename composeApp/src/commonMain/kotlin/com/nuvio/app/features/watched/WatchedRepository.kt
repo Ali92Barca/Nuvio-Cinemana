@@ -905,14 +905,14 @@ object WatchedRepository {
                 ?.let { providerId -> dirtyProviderKeys.getOrPut(providerId, ::mutableSetOf) }
                 ?: dirtyNuvioKeys
             var extraKeysChanged = false
-            val removed = items.mapNotNull { watchedItem ->
+            val removed = items.flatMap { watchedItem ->
                 val keys = watchedItemKeys(
                     type = watchedItem.type,
                     id = watchedItem.id,
                     season = watchedItem.season,
                     episode = watchedItem.episode,
                 )
-                val matchingKey = keys.firstOrNull(targetItems::containsKey)
+                val matchingKeys = keys.filter(targetItems::containsKey)
                 source.providerId?.let { providerId ->
                     providerExtraWatchedKeys[providerId]?.let { extraKeys ->
                         val updated = extraKeys - keys
@@ -922,13 +922,15 @@ object WatchedRepository {
                         }
                     }
                 }
-                matchingKey?.let(targetItems::remove)?.let { storeItem ->
+                matchingKeys.mapNotNull { key ->
+                    val storeItem = targetItems.remove(key) ?: return@mapNotNull null
+                    dirtyKeys.remove(key)
                     if (watchedItem.videoId != null && storeItem.videoId == null) {
                         storeItem.copy(videoId = watchedItem.videoId)
                     } else {
                         storeItem
                     }
-                }?.also { dirtyKeys.remove(matchingKey) }
+                } // Remove every stored alias for the same verified item.
             }
             removed to extraKeysChanged
         }

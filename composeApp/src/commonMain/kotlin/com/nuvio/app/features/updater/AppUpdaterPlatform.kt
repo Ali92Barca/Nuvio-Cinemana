@@ -27,4 +27,8 @@ expect object AppUpdaterPlatform {
     fun openUnknownSourcesSettings()
 
     fun installDownloadedApk(path: String): Result<Unit>
+
+    fun getLastAutoCheckMs(): Long
+
+    fun setLastAutoCheckMs(value: Long)
 }

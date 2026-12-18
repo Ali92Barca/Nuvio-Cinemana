@@ -81,6 +81,11 @@ internal actual object SimklAuthStorage {
     actual fun loadAccessToken(): String? = loadKeychainValue(ACCESS_TOKEN_KEY)
 
     actual fun saveAccessToken(value: String?) = saveKeychainValue(ACCESS_TOKEN_KEY, value)
+    actual fun loadRefreshToken(): String? = loadKeychainValue("simkl_refresh_token")
+    actual fun saveRefreshToken(value: String?) = saveKeychainValue("simkl_refresh_token", value)
+
+    actual fun loadManualClientId(): String? = loadKeychainValue("simkl_manual_client_id")
+    actual fun saveManualClientId(value: String?) = saveKeychainValue("simkl_manual_client_id", value)
 
     actual fun loadCodeVerifier(): String? = loadKeychainValue(CODE_VERIFIER_KEY)
 
@@ -89,7 +94,9 @@ internal actual object SimklAuthStorage {
     actual fun removeProfile(profileId: Int) {
         NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(METADATA_KEY, profileId))
         deleteKeychainValue(ACCESS_TOKEN_KEY, profileId)
+        deleteKeychainValue("simkl_refresh_token", profileId)
         deleteKeychainValue(CODE_VERIFIER_KEY, profileId)
+        deleteKeychainValue("simkl_manual_client_id", profileId)
     }
 
     @OptIn(ExperimentalForeignApi::class)

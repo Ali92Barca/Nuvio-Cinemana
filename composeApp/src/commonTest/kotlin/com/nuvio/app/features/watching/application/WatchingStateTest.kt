@@ -10,6 +10,7 @@ import com.nuvio.app.features.watching.domain.WatchingCompletedEpisode
 import com.nuvio.app.features.watching.domain.WatchingContentRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WatchingStateTest {
@@ -32,6 +33,32 @@ class WatchingStateTest {
         )
 
         assertTrue(result)
+    }
+
+    @Test
+    fun `search poster badge follows watched keys across linked identities`() {
+        // Search card carries the Cinemana native id plus its IMDb identity;
+        // marking watched under the IMDb identity must flip the badge as soon
+        // as the watched-keys input changes (no new search needed).
+        val item = MetaPreview(
+            id = "cinemana-series:1365884",
+            type = "series",
+            name = "مناعة",
+            imdbId = "tt1234567",
+        )
+        assertFalse(WatchingState.isPosterWatched(emptySet(), item))
+        assertTrue(
+            WatchingState.isPosterWatched(
+                watchedKeys = setOf(watchedItemKey("series", "tt1234567")),
+                item = item,
+            ),
+        )
+        assertFalse(
+            WatchingState.isPosterWatched(
+                watchedKeys = setOf(watchedItemKey("series", "tt7654321")),
+                item = item,
+            ),
+        )
     }
 
     @Test

@@ -1220,7 +1220,7 @@ object WatchProgressRepository {
     fun applyExternalProgress(entries: List<WatchProgressEntry>) {
         ensureLoaded()
         var changed = false
-        entries.forEach { candidate ->
+        entries.filterNot { it.isLiveTvProgressEntry() }.forEach { candidate ->
             val entry = localEntriesSnapshot().resolveIdentityForUpsert(candidate)
             val existing = localEntry(entry.resolvedProgressKey())
             if (existing != null && existing.lastUpdatedEpochMs >= entry.lastUpdatedEpochMs) return@forEach
@@ -1281,15 +1281,29 @@ object WatchProgressRepository {
         val normalizedContentId = contentId.trim()
         if (normalizedContentId.isBlank()) return
 
-        val entriesToRemove = currentEntries().filter { entry ->
-            if (entry.parentMetaId != normalizedContentId) {
-                false
-            } else if (seasonNumber != null && episodeNumber != null) {
-                entry.seasonNumber == seasonNumber && entry.episodeNumber == episodeNumber
+        removeMatchingProgress { entry ->
+            if (seasonNumber != null && episodeNumber != null) {
+                verifiedPlaybackCoordinate(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber) ==
+                    verifiedPlaybackCoordinate(normalizedContentId, seasonNumber, episodeNumber)
             } else {
-                true
+                entry.parentMetaId == normalizedContentId
             }
         }
+    }
+
+    fun clearEpisodeProgress(contentId: String, episodes: Collection<Pair<Int, Int>>) {
+        ensureLoaded()
+        val coordinates = episodes.mapTo(hashSetOf()) { (season, episode) ->
+            verifiedPlaybackCoordinate(contentId, season, episode)
+        }
+        if (coordinates.isEmpty()) return
+        removeMatchingProgress { entry ->
+            verifiedPlaybackCoordinate(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber) in coordinates
+        }
+    }
+
+    private fun removeMatchingProgress(matches: (WatchProgressEntry) -> Boolean) {
+        val entriesToRemove = currentEntries().filter(matches)
         if (entriesToRemove.isEmpty()) return
 
         activeProgressProvider()?.let { provider ->
@@ -1316,6 +1330,7 @@ object WatchProgressRepository {
         parentMetaId: String? = null,
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
+        parentMetaType: String? = null,
     ): WatchProgressEntry? {
         ensureLoaded()
         return currentEntries().resolveProgressForVideo(
@@ -1323,6 +1338,7 @@ object WatchProgressRepository {
             parentMetaId = parentMetaId,
             seasonNumber = seasonNumber,
             episodeNumber = episodeNumber,
+            parentMetaType = parentMetaType,
         )
     }
 
@@ -1362,6 +1378,9 @@ object WatchProgressRepository {
         syncRemote: Boolean,
         contentEndPercent: Double? = null,
     ) {
+        // Live TV channels stay in the Live TV page only: never record them
+        // as watch progress / Continue Watching, and never scrobble them.
+        if (session.isLiveTvPlaybackSession()) return
         val targetProfileId = session.profileId
         val positionMs = snapshot.positionMs.coerceAtLeast(0L)
         val durationMs = snapshot.durationMs.coerceAtLeast(0L)

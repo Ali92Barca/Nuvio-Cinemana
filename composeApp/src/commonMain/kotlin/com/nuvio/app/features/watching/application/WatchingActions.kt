@@ -69,10 +69,7 @@ object WatchingActions {
 
         if (isCurrentlyWatched) {
             WatchedRepository.unmarkWatched(seriesItems)
-            WatchProgressRepository.clearProgress(
-                videoIds = releasedMainEpisodes.map(meta::episodePlaybackId),
-                parentMetaId = meta.id,
-            )
+            clearSharedEpisodeProgress(meta, releasedMainEpisodes)
             WatchedRepository.updateFullyWatchedSeries(
                 id = meta.id,
                 type = meta.type,
@@ -85,10 +82,7 @@ object WatchingActions {
                 type = meta.type,
                 isFullyWatched = true,
             )
-            WatchProgressRepository.clearProgress(
-                videoIds = releasedMainEpisodes.map(meta::episodePlaybackId),
-                parentMetaId = meta.id,
-            )
+            clearSharedEpisodeProgress(meta, releasedMainEpisodes)
         }
     }
 
@@ -100,16 +94,10 @@ object WatchingActions {
         val watchedItem = meta.toEpisodeWatchedItem(episode)
         if (isCurrentlyWatched) {
             WatchedRepository.unmarkWatched(watchedItem)
-            WatchProgressRepository.clearProgress(
-                videoId = meta.episodePlaybackId(episode),
-                parentMetaId = meta.id,
-            )
+            clearSharedEpisodeProgress(meta, listOf(episode))
         } else {
             WatchedRepository.markWatched(watchedItem)
-            WatchProgressRepository.clearProgress(
-                videoId = meta.episodePlaybackId(episode),
-                parentMetaId = meta.id,
-            )
+            clearSharedEpisodeProgress(meta, listOf(episode))
         }
         reconcileSeriesWatchedState(meta)
     }
@@ -208,16 +196,10 @@ object WatchingActions {
         val watchedItems = episodes.map(meta::toEpisodeWatchedItem)
         if (areCurrentlyWatched) {
             WatchedRepository.unmarkWatched(watchedItems)
-            WatchProgressRepository.clearProgress(
-                videoIds = episodes.map(meta::episodePlaybackId),
-                parentMetaId = meta.id,
-            )
+            clearSharedEpisodeProgress(meta, episodes)
         } else {
             WatchedRepository.markWatched(watchedItems)
-            WatchProgressRepository.clearProgress(
-                videoIds = episodes.map(meta::episodePlaybackId),
-                parentMetaId = meta.id,
-            )
+            clearSharedEpisodeProgress(meta, episodes)
         }
         reconcileSeriesWatchedState(meta)
     }
@@ -242,3 +224,16 @@ internal fun ContinueWatchingItem.toWatchedItem(markedAtEpochMs: Long = 0L): Wat
         videoId = videoId,
         markedAtEpochMs = markedAtEpochMs,
     )
+
+private fun clearSharedEpisodeProgress(meta: MetaDetails, episodes: Collection<MetaVideo>) {
+    val numbered = episodes.mapNotNull { video ->
+        val season = video.season ?: return@mapNotNull null
+        val episode = video.episode ?: return@mapNotNull null
+        season to episode
+    }
+    WatchProgressRepository.clearEpisodeProgress(meta.id, numbered)
+    val unnumbered = episodes.filter { it.season == null || it.episode == null }
+    if (unnumbered.isNotEmpty()) {
+        WatchProgressRepository.clearProgress(unnumbered.map(meta::episodePlaybackId), meta.id)
+    }
+}

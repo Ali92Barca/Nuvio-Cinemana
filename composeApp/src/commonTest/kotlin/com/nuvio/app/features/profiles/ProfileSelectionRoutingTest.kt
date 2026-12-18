@@ -19,6 +19,37 @@ class ProfileSelectionRoutingTest {
     }
 
     @Test
+    fun `sync refresh never switches the selected profile`() {
+        val first = NuvioProfile(profileIndex = 1)
+        val selected = NuvioProfile(profileIndex = 2)
+        // Refresh contains the selection: it stays active.
+        assertEquals(
+            selected,
+            resolveActiveProfile(listOf(first, selected), 2, true, selected),
+        )
+        // Transient refresh omits the selection: stale copy stays, no
+        // silent switch to the first profile.
+        assertEquals(
+            selected,
+            resolveActiveProfile(listOf(first), 2, true, selected),
+        )
+        assertEquals(
+            selected,
+            resolveActiveProfile(emptyList(), 2, true, selected),
+        )
+        // Genuinely deleted (absent, no stale copy): fall back to first.
+        assertEquals(
+            first,
+            resolveActiveProfile(listOf(first), 2, true, null),
+        )
+        // No prior selection: first profile.
+        assertEquals(
+            first,
+            resolveActiveProfile(listOf(first, selected), 1, false, null),
+        )
+    }
+
+    @Test
     fun `unlocked profile emits one selection request`() {
         val profile = NuvioProfile(profileIndex = 2)
         var editRequests = 0

@@ -37,7 +37,10 @@ internal object WatchProgressCodec {
     fun decodePayload(payload: String): StoredWatchProgressPayload =
         runCatching {
             json.decodeFromString<StoredWatchProgressPayload>(payload).let { storedPayload ->
+                // Live TV never belongs in Continue Watching: drop any stored
+                // live-channel rows so existing entries are cleaned on load.
                 val migratedEntries = storedPayload.entries
+                    .filterNot { entry -> entry.isLiveTvProgressEntry() }
                     .map { entry -> entry.normalizedCompletion().withResolvedProgressKey() }
                     .newestByProgressKey()
                     .values
@@ -68,7 +71,7 @@ internal object WatchProgressCodec {
     ): String =
         json.encodeToString(
             StoredWatchProgressPayload(
-                entries = entries
+                entries = entries.filterNot { it.isLiveTvProgressEntry() }
                     .newestByProgressKey()
                     .values
                     .sortedWith(watchProgressEntryFreshnessComparator.reversed()),
@@ -123,7 +126,9 @@ internal fun List<WatchProgressEntry>.continueWatchingEntries(
 ): List<WatchProgressEntry> {
     val selectionEntries = filter { entry ->
         entry.isEffectivelyCompleted || entry.shouldTreatAsInProgressForContinueWatching()
-    }.newestByProgressKey().values.toList()
+    }.newestByProgressKey().values
+        .sortedWith(watchProgressEntryFreshnessComparator.reversed())
+        .distinctBy { entry -> entry.verifiedWorkCoordinate() ?: entry.resolvedProgressKey() }
     val domainEntries = continueWatchingProgressEntries(
         progressRecords = selectionEntries.map(WatchProgressEntry::toDomainProgressRecord),
         limit = limit,
@@ -137,6 +142,7 @@ internal fun List<WatchProgressEntry>.continueWatchingEntries(
 
 internal fun WatchProgressEntry.shouldTreatAsInProgressForContinueWatching(): Boolean {
     val entry = normalizedCompletion()
+    if (entry.isLiveTvProgressEntry()) return false
     if (entry.isEffectivelyCompleted) return false
 
     val hasStartedPlayback = entry.lastPositionMs > 0L ||
@@ -149,6 +155,7 @@ internal fun WatchProgressEntry.shouldTreatAsInProgressForContinueWatching(): Bo
 
 internal fun WatchProgressEntry.shouldUseAsCompletedSeedForContinueWatching(): Boolean {
     val entry = normalizedCompletion()
+    if (entry.isLiveTvProgressEntry()) return false
     if (isMalformedNextUpSeedContentId(entry.parentMetaId)) return false
     return entry.isEffectivelyCompleted
 }
@@ -179,6 +186,62 @@ internal fun shouldCascadeCompletedProgressToWatchedHistory(
 internal fun String?.isSeriesTypeForContinueWatching(): Boolean =
     equals("series", ignoreCase = true) || equals("tv", ignoreCase = true)
 
+internal fun WatchProgressEntry.isLiveTvProgressEntry(): Boolean =
+    contentType.isLikelyLiveTvProgressValue() ||
+        parentMetaType.isLikelyLiveTvProgressValue() ||
+        providerAddonId.isLikelyLiveTvProgressValue() ||
+        parentMetaId.isLikelyLiveTvChannelId() ||
+        videoId.isLikelyLiveTvChannelId() ||
+        parentMetaId.isLikelyLiveTvProgressUrl() ||
+        videoId.isLikelyLiveTvProgressUrl() ||
+        lastSourceUrl.isLikelyLiveTvStreamUrl()
+
+/** True when a playback session is a live channel and must not be recorded. */
+internal fun WatchProgressPlaybackSession.isLiveTvPlaybackSession(): Boolean =
+    contentType.isLikelyLiveTvProgressValue() ||
+        parentMetaType.isLikelyLiveTvProgressValue() ||
+        providerAddonId.isLikelyLiveTvProgressValue() ||
+        parentMetaId.isLikelyLiveTvChannelId() ||
+        videoId.isLikelyLiveTvChannelId() ||
+        lastSourceUrl.isLikelyLiveTvStreamUrl()
+
+private fun String?.isLikelyLiveTvChannelId(): Boolean {
+    val value = this?.trim()?.lowercase().orEmpty()
+    return value.startsWith("xtream-") ||
+        value.startsWith("live-tv:") ||
+        value.startsWith("livetv:") ||
+        value.startsWith("stalker-")
+}
+
+private fun String?.isLikelyLiveTvStreamUrl(): Boolean {
+    val value = this?.trim()?.lowercase().orEmpty()
+    if (value.isEmpty()) return false
+    // Xtream live endpoint shape: /live/<user>/<pass>/<streamId>.<ext>
+    return Regex("""/live/[^/]+/[^/]+/[^/?#]+\.(ts|m3u8|mp4)(\?|#|$)""").containsMatchIn(value)
+}
+
+private fun String?.isLikelyLiveTvProgressValue(): Boolean =
+    this?.trim()?.lowercase() in setOf(
+        "live-tv",
+        "livetv",
+        "live_tv",
+        "channel",
+        "tv-channel",
+        "tv_channel",
+        "iptv",
+        "m3u",
+        "stalker",
+    )
+
+private fun String.isLikelyLiveTvProgressUrl(): Boolean {
+    val value = trim().lowercase()
+    return value.startsWith("http://") ||
+        value.startsWith("https://") ||
+        value.startsWith("rtmp://") ||
+        value.startsWith("rtsp://") ||
+        value.endsWith(".m3u") ||
+        value.endsWith(".m3u8")
+}
 internal fun isMalformedNextUpSeedContentId(contentId: String?): Boolean {
     val trimmed = contentId?.trim().orEmpty()
     if (trimmed.isEmpty()) return true
@@ -193,7 +256,7 @@ private fun WatchProgressEntry.toDomainProgressRecord(): WatchingProgressRecord 
         WatchingProgressRecord(
             content = WatchingContentRef(
                 type = entry.parentMetaType,
-                id = entry.parentMetaId,
+                id = verifiedPlaybackCoordinate(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber).id,
             ),
             videoId = entry.videoId,
             seasonNumber = entry.seasonNumber,

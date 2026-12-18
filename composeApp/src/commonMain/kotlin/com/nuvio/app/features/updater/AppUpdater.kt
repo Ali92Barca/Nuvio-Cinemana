@@ -80,6 +80,9 @@ class AppUpdaterController internal constructor(
             return
         }
         autoCheckStarted = true
+        val nowMs = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        if (nowMs - AppUpdaterPlatform.getLastAutoCheckMs() < AUTO_CHECK_THROTTLE_MS) return
+        AppUpdaterPlatform.setLastAutoCheckMs(nowMs)
         checkForUpdates(force = false, showNoUpdateFeedback = false)
     }
 
@@ -94,6 +97,9 @@ class AppUpdaterController internal constructor(
         }
 
         if (_uiState.value.isDownloading) return
+        if (showNoUpdateFeedback) {
+            scope.launch { NuvioToastController.show(getString(Res.string.updates_checking)) }
+        }
         updateCheckJob?.cancel()
         val channel = preferences.channel.value
         updateCheckJob = scope.launch {
@@ -132,7 +138,13 @@ class AppUpdaterController internal constructor(
                     )
                 }
 
-                if (showNoUpdateFeedback && !remoteNewer) {
+                if (remoteNewer) {
+                    // In-app notification: banner shows too; toast makes the
+                    // result unmissable for both manual and automatic checks.
+                    NuvioToastController.show(
+                        getString(Res.string.updates_new_version_available, update.tag),
+                    )
+                } else if (showNoUpdateFeedback) {
                     NuvioToastController.show(noUpdateMessage(channel))
                 }
             }.onFailure { error ->
@@ -356,3 +368,5 @@ internal fun formatFileSize(sizeBytes: Long): String {
     }
     return "$roundedValue ${localizedByteUnit(units[unitIndex])}"
 }
+
+private const val AUTO_CHECK_THROTTLE_MS = 6L * 60L * 60L * 1000L

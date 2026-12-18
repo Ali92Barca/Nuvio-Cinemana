@@ -101,8 +101,10 @@ internal object ContinueWatchingEnrichmentCache {
         source: WatchProgressSource,
     ): Pair<List<CachedNextUpItem>, List<CachedInProgressItem>> {
         val payload = loadPayload(profileId = profileId, source = source)
-        val nextUp = payload?.nextUp ?: emptyList()
-        val inProgress = payload?.inProgress ?: emptyList()
+        // Hide (and thereby clean) any live-channel rows cached before the
+        // Live TV exclusion existed.
+        val nextUp = payload?.nextUp?.filterNot { it.isLiveTvCachedItem() } ?: emptyList()
+        val inProgress = payload?.inProgress?.filterNot { it.isLiveTvCachedItem() } ?: emptyList()
         return nextUp to inProgress
     }
 
@@ -116,7 +118,10 @@ internal object ContinueWatchingEnrichmentCache {
     ): Boolean = synchronized(cacheLock) {
         if (generation != _generation.value) return@synchronized false
 
-        val payload = CachedEnrichmentPayload(nextUp = nextUp.toList(), inProgress = inProgress.toList())
+        val payload = CachedEnrichmentPayload(
+            nextUp = nextUp.filterNot { it.isLiveTvCachedItem() },
+            inProgress = inProgress.filterNot { it.isLiveTvCachedItem() },
+        )
         val scope = CacheScope(profileId = profileId, source = source)
         if (!force && cachedPayloads[scope] == payload) {
             return@synchronized true
@@ -200,6 +205,22 @@ internal object ContinueWatchingEnrichmentCache {
 
     private fun advanceGeneration() {
         _generation.value += 1
+    }
+
+    private fun CachedNextUpItem.isLiveTvCachedItem(): Boolean =
+        contentType.isLiveTvCachedType() || contentId.isLiveTvCachedId() || videoId.isLiveTvCachedId()
+
+    private fun CachedInProgressItem.isLiveTvCachedItem(): Boolean =
+        contentType.isLiveTvCachedType() || contentId.isLiveTvCachedId() || videoId.isLiveTvCachedId()
+
+    private fun String.isLiveTvCachedType(): Boolean =
+        trim().lowercase() in setOf("live-tv", "livetv", "live_tv", "channel", "tv-channel", "iptv", "m3u", "stalker")
+
+    private fun String.isLiveTvCachedId(): Boolean {
+        val value = trim().lowercase()
+        return value.startsWith("xtream-") || value.startsWith("live-tv:") ||
+            value.startsWith("livetv:") || value.startsWith("stalker-") ||
+            value.startsWith("http://") || value.startsWith("https://")
     }
 
     private data class CacheScope(

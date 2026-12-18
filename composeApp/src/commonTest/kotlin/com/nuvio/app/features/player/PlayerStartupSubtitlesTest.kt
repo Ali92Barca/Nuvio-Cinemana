@@ -49,4 +49,27 @@ class PlayerStartupSubtitlesTest {
             merged.map { it.url },
         )
     }
+
+    @Test
+    fun streamSidecarKeepsSourceProviderIdentity() {
+        val merged = mergeStreamAndAddonSubtitles(
+            addonSubtitles = emptyList(),
+            streamSubtitles = listOf(
+                StreamSubtitle(
+                    url = "https://cee.example/ar.srt",
+                    language = "ar",
+                    name = "Arabic",
+                ),
+            ),
+            sourceProviderAddonId = "addon:org.nuvio.cee:cee:42",
+            sourceProviderName = "Cee",
+        )
+
+        assertEquals(CEE_SUBTITLE_ADDON_ID, merged.single().addonId)
+        assertEquals(SubtitleProviderTier.CEE, merged.single().providerTier)
+        assertEquals(
+            merged.single(),
+            sourceMatchedBundledSubtitle(merged, CEE_SUBTITLE_ADDON_ID, emptyList()),
+        )
+    }
 }
