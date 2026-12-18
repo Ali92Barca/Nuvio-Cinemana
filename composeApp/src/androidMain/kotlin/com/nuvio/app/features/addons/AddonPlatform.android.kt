@@ -31,6 +31,7 @@ import kotlin.text.Charsets
 import java.util.concurrent.TimeUnit
 
 actual object AddonStorage {
+    actual fun bundledAddonUrls(): List<String> = listOf(com.nuvio.android.cinemana.CinemanaProvider.MANIFEST_URL, com.nuvio.android.cee.CeeResources.MANIFEST_URL)
     private const val preferencesName = "nuvio_addons"
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
@@ -39,6 +40,8 @@ actual object AddonStorage {
 
     fun initialize(context: Context) {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+        com.nuvio.app.features.bingers.BingersPlatform.initialize(context)
+        com.nuvio.app.features.settings.BuiltinPosterPreference.initialize(context)
     }
 
     actual fun loadInstalledAddonUrls(profileId: Int): List<String> =
@@ -231,8 +234,12 @@ private suspend fun executeTextRequest(
     }
 }
 
+private val ceeResources = com.nuvio.android.cee.CeeProvider
+
 actual suspend fun httpGetText(url: String): String =
-    executeTextRequest(
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        com.nuvio.android.cinemana.CinemanaProvider.handle(url) ?: ceeResources.handle(url)
+    } ?: executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json"),
@@ -258,6 +265,22 @@ actual suspend fun httpGetTextWithHeaders(
         url = url,
         headers = mapOf("Accept" to "application/json") + headers,
     )
+
+actual suspend fun httpGetBytesWithHeaders(
+    url: String,
+    headers: Map<String, String>,
+    maxResponseBodyBytes: Int,
+): ByteArray {
+    val response = httpRequestRaw(
+        method = "GET",
+        url = url,
+        headers = headers,
+        body = "",
+        maxResponseBodyBytes = maxResponseBodyBytes.coerceAtLeast(0),
+    )
+    if (response.status !in 200..299) error("HTTP " + response.status)
+    return response.bodyBytes
+}
 
 actual suspend fun httpPostJsonWithHeaders(
     url: String,

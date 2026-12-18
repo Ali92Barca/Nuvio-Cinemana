@@ -43,6 +43,9 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
     abstract val supabaseFallbackUrl: Property<String>
 
     @get:Input
+    abstract val introDbEndpoint: Property<String>
+
+    @get:Input
     abstract val sentryDsn: Property<String>
 
     @get:Input
@@ -124,6 +127,35 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |    const val CLIENT_ID = "${props.getProperty("SIMKL_CLIENT_ID", "")}"
                 |    const val REDIRECT_URI = "${props.getProperty("SIMKL_REDIRECT_URI", "nuvio://auth/simkl")}"
                 |    const val APP_NAME = "${props.getProperty("SIMKL_APP_NAME", "nuvio")}"
+                |}
+                """.trimMargin()
+            )
+        }
+
+        outDir.resolve("com/nuvio/app/features/tmdb").apply {
+            mkdirs()
+            resolve("TmdbMobileConfig.kt").writeText(
+                """
+                |package com.nuvio.app.features.tmdb
+                |
+                |internal const val DEFAULT_TMDB_API_KEY = "${tmdbApiKey.get()}"
+                """.trimMargin()
+            )
+        }
+
+        outDir.resolve("com/nuvio/app/features/anime").apply {
+            mkdirs()
+            resolve("AnimeTrackingConfig.kt").writeText(
+                """
+                |package com.nuvio.app.features.anime
+                |
+                |object AnimeTrackingConfig {
+                |    const val ANILIST_CLIENT_ID = "${props.getProperty("ANILIST_CLIENT_ID", "")}"
+                |    const val ANILIST_REDIRECT_URI = "${props.getProperty("ANILIST_REDIRECT_URI", "nuvioenhanced://auth/anilist")}"
+                |    const val MAL_CLIENT_ID = "${props.getProperty("MAL_CLIENT_ID", "")}"
+                |    const val MAL_REDIRECT_URI = "${props.getProperty("MAL_REDIRECT_URI", "nuvioenhanced://auth/mal")}"
+                |    const val ANILIST_CLIENT_SECRET = "${props.getProperty("ANILIST_CLIENT_SECRET", "")}"
+                |    const val MAL_CLIENT_SECRET = "${props.getProperty("MAL_CLIENT_SECRET", "")}"
                 |}
                 """.trimMargin()
             )
@@ -320,14 +352,32 @@ fun runtimeConfigBoolean(key: String, default: Boolean): Boolean =
         else -> default
     }
 
+// Debug/test builds carry the test number in AppVersionConfig too, so the
+// Settings About footer matches the APK versionName/versionCode and label.
+val mobileTestNumber = providers.fileContents(
+    rootProject.layout.projectDirectory.file("../integration/mobile-test-number.txt"),
+).asText.orNull?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+val isAndroidDebugBuild = requestedGradleTasks.any { "debug" in it && "ios" !in it }
+val displayAppVersionName = if (isAndroidDebugBuild && mobileTestNumber != null) {
+    "$releaseAppVersionName Test $mobileTestNumber"
+} else {
+    releaseAppVersionName
+}
+val displayAppVersionCode = if (isAndroidDebugBuild && mobileTestNumber != null) {
+    releaseAppVersionCode + mobileTestNumber
+} else {
+    releaseAppVersionCode
+}
 val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generateRuntimeConfigs") {
     outputDir.set(generatedRuntimeConfigDir)
     localPropertiesFile.set(rootProject.layout.projectDirectory.file("local.properties"))
-    appVersionName.set(releaseAppVersionName)
-    appVersionCode.set(releaseAppVersionCode)
+    appVersionName.set(displayAppVersionName)
+    appVersionCode.set(displayAppVersionCode)
     supabaseUrl.set(runtimeConfigValue("NUVIO_SUPABASE_URL"))
     supabaseAnonKey.set(runtimeConfigValue("NUVIO_SUPABASE_ANON_KEY"))
     supabaseFallbackUrl.set(runtimeConfigValue("NUVIO_SUPABASE_FALLBACK_URL"))
+    introDbEndpoint.set(runtimeConfigValue("INTRODB_API_URL", fallback = "https://api.introdb.app")
+        .replace("http://api.introdb.app", "https://api.introdb.app"))
     sentryDsn.set(runtimeConfigValue("SENTRY_DSN"))
     tmdbApiKey.set(runtimeConfigValue("TMDB_API_KEY"))
     sentryEnvironment.set(
@@ -507,10 +557,13 @@ kotlin {
                 implementation(libs.androidx.work.runtime)
                 implementation(libs.coil.gif)
                 implementation("androidx.recyclerview:recyclerview:1.4.0")
+                implementation("org.nanohttpd:nanohttpd:2.3.1")
+                implementation("com.google.zxing:core:3.5.3")
                 implementation("com.squareup.okhttp3:okhttp:4.12.0")
                 // Bounded-time matching for the user-written rules of Usenet sorting profiles.
                 implementation("com.google.re2j:re2j:1.8")
                 implementation("com.google.code.gson:gson:2.11.0")
+                implementation("org.tukaani:xz:1.10")
                 // libass - atlas-based subtitle rendering (from NuvioMedia/nuvio-libass)
                 implementation(files("libs/nuvio-libass-release.aar"))
                 implementation(libs.ktor.client.okhttp)
@@ -541,6 +594,7 @@ kotlin {
         val androidHostTest by getting {
             dependencies {
                 implementation("org.robolectric:robolectric:4.16")
+            implementation("org.json:json:20240303")
                 implementation("androidx.compose.ui:ui-test-junit4:${libs.versions.composeMultiplatform.get()}")
                 implementation("androidx.compose.ui:ui-test-manifest:${libs.versions.composeMultiplatform.get()}")
                 implementation("androidx.work:work-testing:${libs.versions.androidx.work.get()}")

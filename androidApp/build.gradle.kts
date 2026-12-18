@@ -45,6 +45,13 @@ val releaseAppVersionName = providers.gradleProperty("nuvio.app.versionName").or
 val releaseAppVersionCode = readXcconfigValue(appVersionConfigFile, "CURRENT_PROJECT_VERSION")
     ?.toIntOrNull()
     ?: error("CURRENT_PROJECT_VERSION is missing or invalid in ${appVersionConfigFile.path}")
+// Debug/test builds: the test number in integration/mobile-test-number.txt drives
+// the launcher label (buildTypes.debug resValue below), versionName/versionCode
+// (androidComponents) and the in-app About version (composeApp AppVersionConfig),
+// so all three always match the current test build.
+val debugTestNumber = providers.fileContents(
+    rootProject.layout.projectDirectory.file("../integration/mobile-test-number.txt"),
+).asText.orNull?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 val requestedTaskNames = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
 val buildsReleaseApks = requestedTaskNames.any {
     it.startsWith("assemble", ignoreCase = true) && it.endsWith("Release", ignoreCase = true)
@@ -73,6 +80,10 @@ android {
         versionCode = releaseAppVersionCode
         versionName = releaseAppVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // AniList/MyAnimeList callback scheme for the release install.
+        // Debug/test overrides it below so both installs can coexist and
+        // each OAuth callback reaches the app that started the flow.
+        manifestPlaceholders["animeAuthScheme"] = "nuviocinemana"
     }
 
     flavorDimensions += "distribution"
@@ -134,6 +145,12 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            // Generated at build time so the launcher/app-info label always shows
+            // the current test number; never hardcode app_name in src/debug.
+            debugTestNumber?.let { resValue("string", "app_name", "Nuvio Cinemana Test $it") }
+            manifestPlaceholders["animeAuthScheme"] = "nuvioenhanced"
+        }
         getByName("release") {
             val minifyRelease = providers.gradleProperty("releaseMinifyEnabled")
                 .map(String::toBooleanStrict)
@@ -159,6 +176,11 @@ android {
         }
     }
 
+    buildFeatures {
+        // Required for the generated debug/test app_name resValue above.
+        resValues = true
+    }
+
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_11
@@ -168,7 +190,19 @@ android {
 
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.applicationId.set("com.nuviodebug.com")
+        variant.applicationId.set("com.nuvio.enhanced.debug")
+        variant.outputs.forEach { output ->
+            output.versionName.set("$releaseAppVersionName Test ${debugTestNumber ?: 0}")
+            output.versionCode.set(releaseAppVersionCode + (debugTestNumber ?: 0))
+        }
+    }
+    // Release candidate / public release: TV-style id without "tv" and
+    // without ".debug"/Test, signed with the SAME key as existing builds
+    // (the debug keystore certificate) so updates keep installing over
+    // each other. Changing this key later would break auto-update.
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.applicationId.set("com.ali92barca.nuvio")
+        variant.signingConfig.setConfig(android.signingConfigs.getByName("debug"))
     }
     onVariants(selector().withBuildType("benchmark")) { variant ->
         variant.applicationId.set("com.nuviodebug.com")

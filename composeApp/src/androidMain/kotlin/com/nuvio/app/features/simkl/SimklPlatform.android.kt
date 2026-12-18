@@ -54,6 +54,11 @@ internal actual object SimklAuthStorage {
     actual fun loadAccessToken(): String? = loadEncrypted(ACCESS_TOKEN_KEY)
 
     actual fun saveAccessToken(value: String?) = saveEncrypted(ACCESS_TOKEN_KEY, value)
+    actual fun loadRefreshToken(): String? = loadEncrypted("simkl_refresh_token")
+    actual fun saveRefreshToken(value: String?) = saveEncrypted("simkl_refresh_token", value)
+
+    actual fun loadManualClientId(): String? = loadEncrypted("simkl_manual_client_id")
+    actual fun saveManualClientId(value: String?) = saveEncrypted("simkl_manual_client_id", value)
 
     actual fun loadCodeVerifier(): String? = loadEncrypted(CODE_VERIFIER_KEY)
 
@@ -63,7 +68,9 @@ internal actual object SimklAuthStorage {
         preferences?.edit()
             ?.remove(ProfileScopedKey.of(METADATA_KEY, profileId))
             ?.remove(ProfileScopedKey.of(ACCESS_TOKEN_KEY, profileId))
+            ?.remove(ProfileScopedKey.of("simkl_refresh_token", profileId))
             ?.remove(ProfileScopedKey.of(CODE_VERIFIER_KEY, profileId))
+            ?.remove(ProfileScopedKey.of("simkl_manual_client_id", profileId))
             ?.apply()
     }
 

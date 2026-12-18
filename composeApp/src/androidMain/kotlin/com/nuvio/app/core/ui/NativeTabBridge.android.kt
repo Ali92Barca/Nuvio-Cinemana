@@ -13,6 +13,8 @@ internal actual fun publishNativeTabAccentColor(hexColor: String) = Unit
 internal actual fun publishNativeTabTitles(
     home: String,
     search: String,
+    downloads: String,
+    liveTv: String,
     library: String,
     profile: String,
 ) = Unit

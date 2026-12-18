@@ -2,6 +2,8 @@ package com.nuvio.app.features.downloads
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +24,12 @@ internal actual object DownloadsPlatformDownloader {
     fun initialize(context: Context) {
         scheduler(context)
     }
+
+    internal fun noteContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    internal fun contextOrNull(): Context? = appContext
 
     @Synchronized
     internal fun scheduler(context: Context): AndroidDownloadScheduler {
@@ -54,6 +62,7 @@ internal actual object DownloadsPlatformDownloader {
                         DownloadStatus.Downloading -> onProgress(item.downloadedBytes, item.totalBytes)
                         DownloadStatus.Completed -> onSuccess(checkNotNull(item.localFileUri), item.totalBytes)
                         DownloadStatus.Failed -> onFailure(item.errorMessage ?: "Download failed")
+                        DownloadStatus.Waiting -> onProgress(item.downloadedBytes, item.totalBytes)
                         DownloadStatus.Paused -> onPaused()
                     }
                     item.status == DownloadStatus.Downloading
@@ -71,7 +80,19 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
+        val parsedUri = Uri.parse(localFileUri)
+        if (parsedUri.scheme.equals("content", ignoreCase = true)) {
+            // Subtitles beside the video go with it.
+            runCatching { DownloadSubtitleStorage(localFileUri).remove() }
+            return appContext?.contentResolver?.let { resolver ->
+                val deleted = runCatching {
+                    DocumentsContract.deleteDocument(resolver, parsedUri)
+                }.getOrDefault(false)
+                deleted || runCatching { resolver.delete(parsedUri, null, null) > 0 }.getOrDefault(false)
+            } ?: false
+        }
         val file = localFileUri.toLocalFileOrNull() ?: return false
+        runCatching { DownloadSubtitleStorage(localFileUri).remove() }
         return runCatching { file.delete() }.getOrDefault(false)
     }
 
@@ -82,6 +103,15 @@ internal actual object DownloadsPlatformDownloader {
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
+        localFileUri
+            ?.takeIf { it.startsWith("content:", ignoreCase = true) }
+            ?.let { contentUri ->
+                val context = appContext ?: return null
+                val readable = runCatching {
+                    context.contentResolver.openAssetFileDescriptor(Uri.parse(contentUri), "r")?.use { true } ?: false
+                }.getOrDefault(false)
+                return if (readable) contentUri else null
+            }
         localFileUri
             ?.toLocalFileOrNull()
             ?.takeIf { it.exists() }
@@ -99,8 +129,25 @@ internal actual object DownloadsPlatformDownloader {
         return localFile.takeIf { it.exists() }?.toURI()?.toString()
     }
 
+    actual fun cacheSubtitleFiles(
+        subtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
+        companionBaseFileName: String,
+    ): List<com.nuvio.app.features.streams.StreamSubtitle> = subtitles
+
     actual fun openDownloadsDirectory(): Boolean {
         val context = appContext ?: return false
+        val externalFolderUri = DownloadsExternalFolderPlatform.selectedFolderUri()
+        if (!externalFolderUri.isNullOrBlank()) {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse(externalFolderUri), "vnd.android.document/directory")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            }
+            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
         val downloadsDir = File(context.filesDir, "downloads").apply { mkdirs() }
         val uri = runCatching {
             FileProvider.getUriForFile(

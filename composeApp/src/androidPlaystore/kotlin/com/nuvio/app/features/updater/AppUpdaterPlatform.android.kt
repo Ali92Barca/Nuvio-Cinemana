@@ -33,4 +33,8 @@ actual object AppUpdaterPlatform {
 
     actual fun installDownloadedApk(path: String): Result<Unit> =
         Result.failure(IllegalStateException(runBlocking { getString(Res.string.updates_not_available) }))
+
+    actual fun getLastAutoCheckMs(): Long = 0L
+
+    actual fun setLastAutoCheckMs(value: Long) = Unit
 }

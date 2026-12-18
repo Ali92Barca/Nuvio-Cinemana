@@ -20,6 +20,6 @@ actual object ProfileStorage {
         preferences
             ?.edit()
             ?.putString(payloadKey, payload)
-            ?.apply()
+            ?.commit()
     }
 }

@@ -93,6 +93,8 @@ class SettingsPagesTest {
         assertEquals(SettingsPage.TraktAuthentication, opened)
         compose.onNodeWithText("Appearance").assertDoesNotExist()
         compose.onNodeWithText("Playback").assertDoesNotExist()
+        // Special settings lives under the tablet Enhanced category, not Services.
+        compose.onNodeWithText("Special settings").assertDoesNotExist()
     }
 
     @Test

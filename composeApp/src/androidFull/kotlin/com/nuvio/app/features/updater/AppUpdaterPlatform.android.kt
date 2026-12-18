@@ -36,4 +36,10 @@ actual object AppUpdaterPlatform {
     }
 
     actual fun installDownloadedApk(path: String): Result<Unit> = AndroidAppUpdaterPlatform.installDownloadedApk(path)
+
+    actual fun getLastAutoCheckMs(): Long = AndroidAppUpdaterPlatform.getLastAutoCheckMs()
+
+    actual fun setLastAutoCheckMs(value: Long) {
+        AndroidAppUpdaterPlatform.setLastAutoCheckMs(value)
+    }
 }

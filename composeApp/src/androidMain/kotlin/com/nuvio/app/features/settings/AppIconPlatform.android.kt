@@ -12,6 +12,16 @@ internal actual object AppIconPlatform {
     private val launcherComponents = AppIconOption.entries.map { option ->
         option.platformName to "$launcherPackage.${option.platformName ?: "AppIconDefault"}"
     }
+    private val legacyLauncherClasses = listOf(
+        "com.nuvio.enhanced.IconDefault",
+        "com.nuvio.enhanced.IconEnhanced",
+        "com.nuvio.enhanced.IconMonochrome",
+        "com.nuvio.enhanced.IconNeon",
+        "com.nuvio.enhanced.IconGear",
+        "com.nuvio.enhanced.IconChrome",
+        "com.nuvio.enhanced.IconAurora",
+        "com.nuvio.enhanced.IconEmerald",
+    )
 
     private var context: Context? = null
 
@@ -29,7 +39,7 @@ internal actual object AppIconPlatform {
     fun initialize(context: Context) {
         val appContext = context.applicationContext
         this.context = appContext
-        restoreDefaultIfNeeded(appContext)
+        reconcileLegacyLaunchers(appContext)
     }
 
     actual fun currentIconName(): String? {
@@ -40,7 +50,7 @@ internal actual object AppIconPlatform {
     fun currentLauncherIconResource(context: Context): Int {
         val option = AppIconOption.fromPlatformName(currentIconName(context))
         val resourceName = if (option == AppIconOption.ORIGINAL) {
-            "ic_launcher"
+            "ic_launcher_alt_enhanced"
         } else {
             "ic_launcher_${option.key}"
         }
@@ -65,63 +75,102 @@ internal actual object AppIconPlatform {
         return explicitlyEnabled?.first
     }
 
-    private fun restoreDefaultIfNeeded(context: Context) {
+    internal fun reconcileLegacyLaunchers() {
+        context?.let(::reconcileLegacyLaunchers)
+    }
+
+    private fun reconcileLegacyLaunchers(context: Context) {
         val packageManager = context.packageManager
-        val hasEnabledComponent = launcherComponents.any { (_, className) ->
+        // The saved selection (selected_app_icon) wins so a membership icon
+        // such as Gold stays enabled; AppIconRepository reverts it later if
+        // the entitlement is gone. Without a saved selection, keep the
+        // currently enabled launcher, otherwise fall back to the default
+        // (Cinemana) icon. Legacy Enhanced aliases are always disabled.
+        val savedKey = context.getSharedPreferences("app_icon_settings", Context.MODE_PRIVATE)
+            .getString("selected_app_icon", null)
+        val savedClass = AppIconOption.entries.firstOrNull { it.key == savedKey }?.let { option ->
+            launcherComponents.first { it.first == option.platformName }.second
+        }
+        val enabledClass = launcherComponents.firstOrNull { (_, className) ->
             packageManager.getComponentEnabledSetting(component(context, className)) ==
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        }
-        if (hasEnabledComponent) return
-
-        val defaultClass = launcherComponents.first { it.first == null }.second
-        if (
-            packageManager.getComponentEnabledSetting(component(context, defaultClass)) !=
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        ) {
-            return
-        }
-        packageManager.setComponentEnabledSetting(
-            component(context, defaultClass),
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            PackageManager.DONT_KILL_APP,
-        )
+        }?.second
+        val selectedClass = savedClass ?: enabledClass
+            ?: launcherComponents.first { it.first == null }.second
+        applyComponentStates(context, selectedClass)
     }
 
     actual suspend fun activateIcon(name: String?): Boolean {
         val appContext = context ?: return false
         val selectedClass = launcherComponents.firstOrNull { it.first == name }?.second ?: return false
-        val packageManager = appContext.packageManager
+        return applyComponentStates(appContext, selectedClass)
+    }
 
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.setComponentEnabledSettings(
-                    launcherComponents.map { (_, className) ->
-                        PackageManager.ComponentEnabledSetting(
-                            component(appContext, className),
-                            if (className == selectedClass) {
-                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                            } else {
-                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                            },
-                            PackageManager.DONT_KILL_APP,
-                        )
-                    },
+    private fun applyComponentStates(context: Context, selectedClass: String): Boolean {
+        val allClasses = launcherComponents.map { it.second } + legacyLauncherClasses
+        if (setComponentStates(context, allClasses, selectedClass)) return true
+        // Legacy aliases may be absent (e.g. host tests); still apply the
+        // current launcher components and disable legacy ones best-effort.
+        val applied = setComponentStates(
+            context,
+            launcherComponents.map { it.second },
+            selectedClass,
+        )
+        legacyLauncherClasses.forEach { className ->
+            runCatching {
+                context.packageManager.setComponentEnabledSetting(
+                    component(context, className),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP or synchronousPackageManagerFlag(),
                 )
-            } else {
-                launcherComponents.forEach { (_, className) ->
-                    packageManager.setComponentEnabledSetting(
-                        component(appContext, className),
+            }
+        }
+        return applied
+    }
+
+    private fun setComponentStates(
+        context: Context,
+        classNames: List<String>,
+        selectedClass: String,
+    ): Boolean = runCatching {
+        val packageManager = context.packageManager
+        val flags = PackageManager.DONT_KILL_APP or synchronousPackageManagerFlag()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.setComponentEnabledSettings(
+                classNames.map { className ->
+                    PackageManager.ComponentEnabledSetting(
+                        component(context, className),
                         if (className == selectedClass) {
                             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                         } else {
                             PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                         },
-                        PackageManager.DONT_KILL_APP,
+                        flags,
                     )
-                }
+                },
+            )
+        } else {
+            packageManager.setComponentEnabledSetting(
+                component(context, selectedClass),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                flags,
+            )
+            classNames.filterNot { it == selectedClass }.forEach { className ->
+                packageManager.setComponentEnabledSetting(
+                    component(context, className),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    flags,
+                )
             }
-        }.isSuccess
-    }
+        }
+    }.isSuccess
+
+    private fun synchronousPackageManagerFlag(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            PackageManager.SYNCHRONOUS
+        } else {
+            0
+        }
 
     private fun component(context: Context, className: String): ComponentName =
         ComponentName(context.packageName, className)

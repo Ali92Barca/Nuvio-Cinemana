@@ -1167,6 +1167,10 @@ private fun ExoPlayerSurface(
                     )
                 }
 
+                override fun geminiCurrentSubtitleText(): String? =
+                    exoPlayer.currentCues.cues.mapNotNull { it.text?.toString() }
+                        .joinToString("\n").trim().takeIf { it.isNotEmpty() }
+
                 override fun getSubtitleTracks(): List<SubtitleTrack> {
                     val tracks = exoPlayer.extractSubtitleTracks(context)
                     Log.d(TAG, "getSubtitleTracks: found ${tracks.size} tracks")

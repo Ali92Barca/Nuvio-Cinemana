@@ -17,6 +17,9 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import android.net.Uri
+import android.provider.DocumentsContract
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -35,6 +38,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 
 internal class AndroidDownloadScheduler(val context: Context) {
+    init {
+        DownloadsPlatformDownloader.noteContext(context)
+    }
+
     val store = AndroidDownloadStore(File(context.filesDir, "download-transfers"))
     val directory = File(context.filesDir, "downloads")
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -143,6 +150,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val fileName = transfer.item.fileName
         if (!isActive(transfer)) return@withLock false
         val destination = File(directory, fileName)
+        destination.parentFile?.mkdirs()
         val client = if (network != null) {
             downloadHttpClient.newBuilder()
                 .socketFactory(network.socketFactory)
@@ -189,14 +197,36 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 )
             }
             currentCoroutineContext().ensureActive()
+            if (partial != destination && !partial.renameTo(destination)) {
+                throw IOException("Could not finalize the downloaded file")
+            }
+            val bytes = destination.length()
+            // Chosen location: the user-picked external folder when set
+            // (failure marks it unavailable and fails the download so the
+            // user can pick another), otherwise the default public
+            // Download/Nuvio folder, auto-created with the series/movie
+            // subfolder. Video and its same-basename subtitles move
+            // together; if the public folder is unavailable the completed
+            // download stays in internal storage instead of failing.
+            val externalFolderUri = DownloadsExternalFolderPlatform.selectedFolderUri()
+            val completedUri = if (!externalFolderUri.isNullOrBlank()) {
+                val externalUri = copyDownloadToExternalFolder(
+                    context = context,
+                    treeUri = Uri.parse(externalFolderUri),
+                    source = destination,
+                    fileName = fileName,
+                )
+                deleteInternalDownloadFiles(destination)
+                externalUri
+            } else {
+                copyDownloadToDefaultDownloads(context, destination, fileName)
+                    ?.also { deleteInternalDownloadFiles(destination) }
+                    ?: destination.toURI().toString()
+            }
             updateActive(transfer) { current ->
-                if (partial != destination && !partial.renameTo(destination)) {
-                    throw IOException("Could not finalize the downloaded file")
-                }
-                val bytes = destination.length()
                 current.copy(item = current.item.copy(
                     status = DownloadStatus.Completed,
-                    localFileUri = destination.toURI().toString(),
+                    localFileUri = completedUri,
                     downloadedBytes = bytes,
                     totalBytes = bytes,
                     errorMessage = null,
@@ -251,8 +281,210 @@ internal class AndroidDownloadScheduler(val context: Context) {
 }
 
 internal fun shouldRetryAndroidDownload(error: Exception, retries: Int): Boolean =
-    retries < 4 && when (error) {
+    retries < 4 && error !is ExternalFolderDownloadException && when (error) {
         is DownloadHttpException -> error.statusCode == 408 || error.statusCode == 429 || error.statusCode in 500..599
         is IOException -> true
         else -> false
     }
+
+/** Subtitle + manifest files sitting beside [video] with its basename. */
+internal fun downloadSiblingFiles(video: File): List<File> {
+    val baseName = video.name.substringBeforeLast('.')
+    return video.parentFile?.listFiles()
+        ?.filter { file ->
+            file.isFile && file.name != video.name && file.name.startsWith("$baseName.")
+        }
+        .orEmpty()
+}
+
+internal fun deleteInternalDownloadFiles(video: File) {
+    downloadSiblingFiles(video).forEach { it.delete() }
+    video.delete()
+    // Legacy subtitle folder, if any.
+    File(video.path + ".subtitles").deleteRecursively()
+}
+
+/**
+ * Copies the video and its same-basename subtitles into
+ * `<chosen folder>/<Series or Movie folder>/`, creating the subfolder when
+ * missing and reusing it for later episodes.
+ */
+internal fun copyDownloadToExternalFolder(
+    context: Context,
+    treeUri: Uri,
+    source: File,
+    fileName: String,
+): String {
+    return try {
+        val resolver = context.contentResolver
+        val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        var parentDocumentId = treeDocumentId
+        val folderName = fileName.substringBeforeLast('/', "")
+        if (folderName.isNotBlank()) {
+            parentDocumentId = findOrCreateChildFolder(
+                context = context,
+                treeUri = treeUri,
+                parentDocumentId = treeDocumentId,
+                folderName = folderName,
+            )
+        }
+        val parentDocumentUri = DocumentsContract.buildDocumentUriUsingTree(
+            treeUri,
+            parentDocumentId,
+        )
+        fun copyOne(file: File, name: String, mimeType: String): Uri {
+            val documentUri = DocumentsContract.createDocument(
+                resolver,
+                parentDocumentUri,
+                mimeType,
+                name,
+            ) ?: throw IllegalStateException("Could not create the download file.")
+            try {
+                val copiedBytes = file.inputStream().use { input ->
+                    resolver.openOutputStream(documentUri, "w")?.use { output ->
+                        input.copyTo(output)
+                    } ?: throw IllegalStateException("Could not open the download file.")
+                }
+                val externalSize = resolver.openAssetFileDescriptor(documentUri, "r")?.use {
+                    descriptor -> descriptor.length.takeIf { it >= 0L }
+                }
+                if (copiedBytes != file.length() ||
+                    (externalSize != null && externalSize != file.length())
+                ) {
+                    throw EOFException(
+                        "External copy interrupted at ${externalSize ?: copiedBytes} / ${file.length()} bytes",
+                    )
+                }
+            } catch (error: Throwable) {
+                runCatching { DocumentsContract.deleteDocument(resolver, documentUri) }
+                    .getOrElse { resolver.delete(documentUri, null, null) }
+                throw error
+            }
+            return documentUri
+        }
+        val videoUri = copyOne(source, source.name, source.name.downloadMimeType())
+        downloadSiblingFiles(source).forEach { sibling ->
+            copyOne(sibling, sibling.name, subtitleMimeType(sibling.name))
+        }
+        videoUri.toString()
+    } catch (error: Throwable) {
+        if (error is CancellationException) throw error
+        DownloadsExternalFolderPlatform.markUnavailable()
+        throw ExternalFolderDownloadException()
+    }
+}
+
+private fun findOrCreateChildFolder(
+    context: Context,
+    treeUri: Uri,
+    parentDocumentId: String,
+    folderName: String,
+): String {
+    val resolver = context.contentResolver
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+    resolver.query(
+        childrenUri,
+        arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        ),
+        null,
+        null,
+        null,
+    )?.use { cursor ->
+        val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        while (cursor.moveToNext()) {
+            if (cursor.getString(nameIndex) == folderName &&
+                cursor.getString(mimeIndex) == DocumentsContract.Document.MIME_TYPE_DIR
+            ) {
+                return cursor.getString(idIndex)
+            }
+        }
+    }
+    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocumentId)
+    val created = DocumentsContract.createDocument(
+        resolver,
+        parentUri,
+        DocumentsContract.Document.MIME_TYPE_DIR,
+        folderName,
+    ) ?: throw IllegalStateException("Could not create the download folder.")
+    return DocumentsContract.getDocumentId(created)
+}
+
+/**
+ * Default location: public `Download/Nuvio/<Series or Movie folder>/`,
+ * auto-created via MediaStore. Returns null when unavailable (old Android
+ * or provider failure) so the download stays in internal storage.
+ */
+internal fun copyDownloadToDefaultDownloads(
+    context: Context,
+    source: File,
+    fileName: String,
+): String? {
+    if (Build.VERSION.SDK_INT < 29) return null
+    return runCatching {
+        val resolver = context.contentResolver
+        val folderName = fileName.substringBeforeLast('/', "")
+        val relativePath = if (folderName.isBlank()) {
+            "Download/Nuvio/"
+        } else {
+            "Download/Nuvio/$folderName/"
+        }
+        val collection = android.provider.MediaStore.Downloads.getContentUri(
+            android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY,
+        )
+        fun copyOne(file: File, mimeType: String): Uri {
+            val uri = resolver.insert(
+                collection,
+                android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                },
+            ) ?: throw IllegalStateException("Could not create the download file.")
+            try {
+                file.inputStream().use { input ->
+                    resolver.openOutputStream(uri, "w")?.use { output -> input.copyTo(output) }
+                        ?: throw IllegalStateException("Could not open the download file.")
+                }
+                resolver.update(
+                    uri,
+                    android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                    },
+                    null,
+                    null,
+                )
+            } catch (error: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw error
+            }
+            return uri
+        }
+        val videoUri = copyOne(source, source.name.downloadMimeType())
+        downloadSiblingFiles(source).forEach { sibling ->
+            copyOne(sibling, subtitleMimeType(sibling.name))
+        }
+        videoUri.toString()
+    }.getOrNull()
+}
+
+internal class ExternalFolderDownloadException : IOException(
+    "The external download folder is unavailable. Choose another folder in Enhanced settings.",
+)
+
+private fun String.downloadMimeType(): String {
+    val normalized = substringBefore('?').substringBefore('#').lowercase()
+    return when {
+        normalized.endsWith(".mkv") -> "video/x-matroska"
+        normalized.endsWith(".webm") -> "video/webm"
+        normalized.endsWith(".avi") -> "video/x-msvideo"
+        normalized.endsWith(".mov") -> "video/quicktime"
+        normalized.endsWith(".ts") -> "video/mp2t"
+        else -> "video/mp4"
+    }
+}

@@ -3,6 +3,9 @@ package com.nuvio.app.features.updater
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -27,6 +30,7 @@ object AndroidAppUpdaterPlatform {
     private const val preferencesName = "nuvio_updater"
     private const val ignoredTagKey = "ignored_release_tag"
     private const val updateChannelKey = "update_channel"
+    private const val lastAutoCheckKey = "last_auto_check_ms"
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
@@ -62,6 +66,12 @@ object AndroidAppUpdaterPlatform {
 
     fun setUpdateChannel(channel: String) {
         preferences().edit().putString(updateChannelKey, channel).apply()
+    }
+
+    fun getLastAutoCheckMs(): Long = preferences().getLong(lastAutoCheckKey, 0L)
+
+    fun setLastAutoCheckMs(value: Long) {
+        preferences().edit().putLong(lastAutoCheckKey, value).apply()
     }
 
     fun deleteDownloadedApk(path: String) {
@@ -143,6 +153,7 @@ object AndroidAppUpdaterPlatform {
         val context = requireContext()
         val apkFile = File(path)
         check(apkFile.exists()) { runBlocking { getString(Res.string.updates_downloaded_file_missing) } }
+        verifyDownloadedApk(context, apkFile)
 
         val apkUri = FileProvider.getUriForFile(
             context,
@@ -156,6 +167,34 @@ object AndroidAppUpdaterPlatform {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
         context.startActivity(intent)
+    }
+
+    // Refuse to hand the installer an APK that is not this app signed with
+    // this app's certificate (same signing key as every existing build).
+    private fun verifyDownloadedApk(context: Context, apkFile: File) {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+        }
+        val archive = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: error("Downloaded update is not a readable APK")
+        check(archive.packageName == context.packageName) {
+            "Downloaded update package ${archive.packageName} does not match ${context.packageName}"
+        }
+        val installed = context.packageManager.getPackageInfo(context.packageName, flags)
+        check(signaturesOf(archive) == signaturesOf(installed) && signaturesOf(archive).isNotEmpty()) {
+            "Downloaded update signing certificate does not match the installed app"
+        }
+    }
+
+    private fun signaturesOf(info: PackageInfo): Set<String> {
+        val signatures: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners ?: emptyArray()
+        } else {
+            @Suppress("DEPRECATION") info.signatures ?: emptyArray()
+        }
+        return signatures.map { it.toCharsString() }.toSet()
     }
 
     private fun preferences() = requireContext().getSharedPreferences(preferencesName, Context.MODE_PRIVATE)

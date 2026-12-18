@@ -48,17 +48,21 @@ import com.nuvio.app.core.ui.visualNavIndex
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.abs
 
-private fun jellyTabLabelStyle(compactSize: Boolean, active: Boolean) = TextStyle(
-    fontSize = if (compactSize) 12.sp else 13.sp,
+private fun jellyTabLabelStyle(compactSize: Boolean, active: Boolean, fontSize: androidx.compose.ui.unit.TextUnit? = null) = TextStyle(
+    fontSize = fontSize ?: if (compactSize) 12.sp else 13.sp,
     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
     textAlign = TextAlign.Center,
 )
 
 @Composable
-internal fun jellyTabLabelHeight(items: List<FloatingNavigationItem>, compactSize: Boolean): Dp {
+internal fun jellyTabLabelHeight(
+    items: List<FloatingNavigationItem>,
+    compactSize: Boolean,
+    fontSize: androidx.compose.ui.unit.TextUnit? = null,
+): Dp {
     val measurer = rememberTextMeasurer(cacheSize = items.size * 2)
-    val normalStyle = jellyTabLabelStyle(compactSize, active = false)
-    val boldStyle = jellyTabLabelStyle(compactSize, active = true)
+    val normalStyle = jellyTabLabelStyle(compactSize, active = false, fontSize = fontSize)
+    val boldStyle = jellyTabLabelStyle(compactSize, active = true, fontSize = fontSize)
     // The pill moves over every tab, so either weight can be drawn at any position.
     val height = items.maxOf { item ->
         maxOf(
@@ -79,11 +83,12 @@ internal fun JellyTabRow(
     iconSize: Dp,
     compactSize: Boolean,
     modifier: Modifier,
+    labelFontSize: androidx.compose.ui.unit.TextUnit? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val palette = MaterialTheme.themePalette
     val color = if (active) tokens.colors.accent else tokens.colors.textMuted
-    val labelStyle = jellyTabLabelStyle(compactSize, active)
+    val labelStyle = jellyTabLabelStyle(compactSize, active, labelFontSize)
     val iconModifier = Modifier.size(iconSize)
         .then(if (active) Modifier.gradientMask(palette.accentBrush()) else Modifier)
     val iconTint = if (active) Color.White else color
@@ -113,7 +118,8 @@ internal fun JellyTabRow(
                             color = color,
                             style = labelStyle,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             modifier = Modifier.fillMaxWidth()
                                 .wrapContentHeight(Alignment.Top, unbounded = true)
                                 .padding(horizontal = 4.dp),

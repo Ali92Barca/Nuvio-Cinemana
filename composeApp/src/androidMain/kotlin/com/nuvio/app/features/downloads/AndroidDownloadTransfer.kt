@@ -34,9 +34,13 @@ internal suspend fun transferAndroidDownload(
     val activeCall = AtomicReference<Call?>()
     val transfer = async(Dispatchers.IO) {
         try {
-            require(File(item.fileName).name == item.fileName && item.fileName.isNotBlank())
-            check(directory.isDirectory || directory.mkdirs()) { "Cannot create downloads directory" }
+            require(
+                item.fileName.isNotBlank() &&
+                    item.fileName.split('/').none { it.isBlank() || it == "." || it == ".." },
+            )
             val partial = File(directory, "${item.fileName}.part")
+            val parent = partial.parentFile ?: directory
+            check(parent.isDirectory || parent.mkdirs()) { "Cannot create downloads directory" }
             var offset = partial.takeIf(File::isFile)?.length() ?: 0L
             var restarted = false
 

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.ui.glass.GlassBarSurface
 import com.nuvio.app.core.ui.jelly.JellyMotion
 import com.nuvio.app.core.ui.jelly.JellyTabRow
@@ -59,6 +61,7 @@ internal actual fun FloatingNavigationBar(
     contentPadding: PaddingValues,
     compactSize: Boolean,
     glowEnabled: Boolean,
+    sizeScale: Float,
 ) {
     if (items.isEmpty()) return
     val showGlow = !floatingNavigationGlowSupported || glowEnabled
@@ -83,12 +86,7 @@ internal actual fun FloatingNavigationBar(
     val currentItems by rememberUpdatedState(items)
     val currentIsRtl by rememberUpdatedState(isRtl)
     val density = LocalDensity.current
-    val iconSize = if (compactSize) 24.dp else 28.dp
-    val labelHeight = jellyTabLabelHeight(items, compactSize)
-    val trackHeight = maxOf(
-        48.dp + (if (compactSize) 8.dp else 16.dp) * labelFraction,
-        iconSize + labelHeight * labelFraction + 16.dp,
-    )
+    val iconSize = (if (compactSize) 24.dp else 28.dp) * sizeScale
     val horizontalPadding = 58.dp - 30.dp * labelFraction
 
     LaunchedEffect(visualSelectedIndex, items.size) {
@@ -105,13 +103,24 @@ internal actual fun FloatingNavigationBar(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(contentPadding)
             .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val trackWidthDp = minOf(maxWidth.value, 400f)
+        val labelFontSize = rememberNavLabelFontSize(
+            labels = items.map { it.label },
+            itemWidthDp = if (items.isNotEmpty()) trackWidthDp / items.size else 0f,
+            baseFontSize = (if (compactSize) 12f else 13f).times(sizeScale).sp,
+        )
+        val labelHeight = jellyTabLabelHeight(items, compactSize, labelFontSize)
+        val trackHeight = maxOf(
+            (48.dp + (if (compactSize) 8.dp else 16.dp) * labelFraction) * sizeScale,
+            iconSize + labelHeight * labelFraction + 16.dp * sizeScale,
+        )
         Box(
             modifier = Modifier
                 .widthIn(max = 400.dp)
@@ -174,7 +183,7 @@ internal actual fun FloatingNavigationBar(
                         ) {
                             JellyTabRow(
                                 items, labelHeight, labelFraction, motion, active = false,
-                                iconSize = iconSize, compactSize = compactSize, modifier = Modifier.matchParentSize(),
+                                iconSize = iconSize, compactSize = compactSize, modifier = Modifier.matchParentSize(), labelFontSize = labelFontSize,
                             )
                         }
                         if (selectedIndex >= 0) {
@@ -192,7 +201,7 @@ internal actual fun FloatingNavigationBar(
                             ) {
                                 JellyTabRow(
                                     items, labelHeight, labelFraction, motion, active = true,
-                                    iconSize = iconSize, compactSize = compactSize, modifier = Modifier.matchParentSize(),
+                                    iconSize = iconSize, compactSize = compactSize, modifier = Modifier.matchParentSize(), labelFontSize = labelFontSize,
                                 )
                             }
                         }
