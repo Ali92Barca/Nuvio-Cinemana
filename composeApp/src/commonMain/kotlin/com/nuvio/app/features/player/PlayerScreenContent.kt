@@ -26,6 +26,7 @@ import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
@@ -52,6 +53,10 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
     val playerSettingsUiState by remember {
         PlayerSettingsRepository.ensureLoaded()
         PlayerSettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val nuvioEnhancedSettingsUiState by remember {
+        NuvioEnhancedSettingsRepository.ensureLoaded()
+        NuvioEnhancedSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
     val p2pSettingsUiState by remember {
         P2pSettingsRepository.ensureLoaded()
@@ -125,6 +130,7 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
             rememberBrightness = playerSettingsUiState.rememberBrightness,
         )
         runtime.playerSettingsUiState = playerSettingsUiState
+        runtime.nuvioEnhancedSettingsUiState = nuvioEnhancedSettingsUiState
         runtime.p2pSettingsUiState = p2pSettingsUiState
         runtime.p2pStreamingState = p2pStreamingState
         runtime.metaScreenSettingsUiState = metaScreenSettingsUiState
@@ -134,7 +140,12 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
         runtime.episodeStreamsRepoState = episodeStreamsRepoState
         runtime.metaUiState = metaUiState
         runtime.addonsUiState = addonsUiState
-        runtime.addonSubtitles = mergeStreamAndAddonSubtitles(addonSubtitles, runtime.externalSubtitles)
+        runtime.addonSubtitles = mergeStreamAndAddonSubtitles(
+            addonSubtitles,
+            runtime.externalSubtitles,
+            sourceProviderAddonId = runtime.activeProviderAddonId,
+            sourceProviderName = runtime.activeProviderName,
+        )
         runtime.isLoadingAddonSubtitles = isLoadingAddonSubtitles
         runtime.horizontalSafePadding = horizontalSafePadding
         runtime.metrics = metrics

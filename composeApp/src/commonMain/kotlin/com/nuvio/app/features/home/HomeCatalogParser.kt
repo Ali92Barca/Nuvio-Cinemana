@@ -56,6 +56,8 @@ internal object HomeCatalogParser {
                     releaseInfo = meta.string("releaseInfo"),
                     rawReleaseDate = meta.string("released"),
                     imdbRating = meta.string("imdbRating"),
+                    preferredPoster = meta.string("preferredPoster"),
+                    imdbId = meta.string("imdbId")?.takeIf { it.matches(Regex("tt[0-9]+")) },
                     genres = meta.array("genres").mapNotNull { genre ->
                         genre.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() }
                     },

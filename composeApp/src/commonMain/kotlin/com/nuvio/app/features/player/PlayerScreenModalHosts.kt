@@ -9,6 +9,8 @@ import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
+import com.nuvio.app.features.settings.NuvioAudioSelectorStyle
+import com.nuvio.app.features.settings.NuvioSubtitleSelectorStyle
 
 @Composable
 internal fun PlayerScreenModalHosts(
@@ -20,6 +22,8 @@ internal fun PlayerScreenModalHosts(
     onNextEpisodeAutoPlayCountdownChanged: (Int?) -> Unit,
     onNextEpisodeAutoPlaySourceNameChanged: (String?) -> Unit,
     showAudioModal: Boolean,
+    audioSelectorStyle: NuvioAudioSelectorStyle = NuvioAudioSelectorStyle.Nuvio,
+    subtitleSelectorStyle: NuvioSubtitleSelectorStyle = NuvioSubtitleSelectorStyle.Nuvio,
     audioTracks: List<AudioTrack>,
     selectedAudioIndex: Int,
     onAudioTrackSelected: (Int) -> Unit,
@@ -129,6 +133,7 @@ internal fun PlayerScreenModalHosts(
 
     AudioTrackModal(
         visible = showAudioModal,
+        selectorStyle = audioSelectorStyle,
         audioTracks = audioTracks,
         selectedIndex = selectedAudioIndex,
         onTrackSelected = onAudioTrackSelected,
@@ -151,6 +156,7 @@ internal fun PlayerScreenModalHosts(
 
     SubtitleModal(
         visible = showSubtitleModal,
+        selectorStyle = subtitleSelectorStyle,
         subtitleTracks = subtitleTracks,
         selectedSubtitleIndex = selectedSubtitleIndex,
         addonSubtitles = addonSubtitles,

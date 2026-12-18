@@ -11,11 +11,18 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -34,6 +41,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.core.ui.LocalFold
@@ -352,7 +360,24 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             modal = !dockPartyPanel,
             panelVisible = showPartyPanel && !isInPip,
         )
-        RenderPlayerModals(displayedPositionMs = displayedPositionMs)
+        NextCollectionMovie(Modifier.align(Alignment.Center).padding(16.dp))
+        val requestGemini: ((AddonSubtitle) -> Unit)? = if (!isIos && !isLiveTv) {
+            { option -> activeVideoId?.let { geminiRequestedSubtitle = it to option.selectionKey } }
+        } else null
+        val requestEmbeddedGemini: ((SubtitleTrack) -> Unit)? = requestGemini?.let {
+            { track -> activeVideoId?.let { geminiEmbeddedRequest = it to track.index } }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalGeminiSubtitleRequest provides requestGemini,
+            LocalGeminiEmbeddedRequest provides requestEmbeddedGemini,
+        ) {
+            val requestGemini: ((AddonSubtitle) -> Unit)? = if (!isIos && !isLiveTv) {
+            { option -> activeVideoId?.let { geminiRequestedSubtitle = it to option.selectionKey } }
+        } else null
+        androidx.compose.runtime.CompositionLocalProvider(LocalGeminiSubtitleRequest provides requestGemini) {
+            RenderPlayerModals(displayedPositionMs = displayedPositionMs)
+        }
+        }
     }
 }
 
@@ -390,6 +415,48 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     modifier: Modifier,
 ) {
     val isInPip = rememberIsInPictureInPicture()
+    val externalAudio = remember(activeSourceUrl, isLiveTv) {
+        mutableStateOf<com.nuvio.app.features.livetv.LiveTvChannel?>(null)
+    }
+    var showExternalAudio by remember(activeSourceUrl) { mutableStateOf(false) }
+    var liveAudioAdjustment by remember(activeSourceUrl) {
+        mutableStateOf(if (isLiveTv) loadLiveAudioAdjustment(activeSourceUrl) else LiveExternalAudioAdjustment())
+    }
+    var unappliedLiveAdvance by remember(activeSourceUrl) { mutableStateOf(false) }
+    val liveController = playerController
+    val setLiveAudioMute = remember(liveController) {
+        { muted: Boolean -> liveController?.setMuted(muted); Unit }
+    }
+    if (isLiveTv && !isIos) {
+        LiveExternalAudioPlayer(
+            channel = externalAudio.value,
+            playing = playbackSnapshot.isPlaying,
+            adjustment = liveAudioAdjustment,
+            onAdvanceApplied = { unappliedLiveAdvance = !it },
+            onAudible = setLiveAudioMute,
+            onError = { externalAudio.value = null; showExternalAudio = true },
+        )
+        if (showExternalAudio) {
+            LiveExternalAudioPicker(
+                selected = externalAudio.value,
+                adjustment = liveAudioAdjustment,
+                unappliedAdvance = unappliedLiveAdvance,
+                onAdjustment = {
+                    liveAudioAdjustment = it
+                    saveLiveAudioAdjustment(activeSourceUrl, it)
+                },
+                onDismiss = { showExternalAudio = false },
+            ) {
+                externalAudio.value = it
+                showExternalAudio = false
+            }
+        }
+    }
+    val showQuietDeviceStatusOverlay = nuvioEnhancedSettingsUiState.playerStatusOverlayEnabled &&
+        !controlsVisible &&
+        !showParentalGuide &&
+        !playerControlsLocked &&
+        !pausedOverlayVisible
     val partyState by PartyRepository.state.collectAsStateWithLifecycle()
     val partyActive = partyState.party != null
     val playerBadges = rememberPlayerBadges()
@@ -399,8 +466,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             showParentalGuide = false
         }
     }
+    val providerCutsOnText = stringResource(Res.string.provider_cuts_on)
+    val providerCutsOffText = stringResource(Res.string.provider_cuts_off)
     AnimatedVisibility(
-        visible = (controlsVisible || folded || showParentalGuide) && !playerControlsLocked && !isInPip &&
+        visible = ((controlsVisible || folded || showParentalGuide) && !playerControlsLocked ||
+            showQuietDeviceStatusOverlay) && !isInPip &&
             !(folded && isPanelOpen),
         enter = fadeIn(),
         exit = fadeOut(),
@@ -423,13 +493,36 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             releaseInfo = metaUiState.meta?.takeIf { it.id == parentMetaId }?.releaseInfo,
             badges = playerBadges,
             hideDetails = activeSkipInterval != null,
-            onNextEpisodeClick = if (nextEpisodeInfo?.hasAired == true && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null) {
+            onNextEpisodeClick = if (
+                nuvioEnhancedSettingsUiState.enhancedHomeFeaturesEnabled &&
+                nuvioEnhancedSettingsUiState.nextEpisodeButtonEnabled &&
+                isSeries &&
+                nextEpisodeInfo?.hasAired == true && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null
+            ) {
                 {
                     if (!partyBlocksControl()) playNextEpisode()
                 }
             } else null,
             onInteraction = { controlsActivityTick += 1 },
             showPlaybackControls = controlsVisible,
+            showDeviceStatusOverlay = showQuietDeviceStatusOverlay,
+            showClockEndTime = nuvioEnhancedSettingsUiState.enhancedHomeFeaturesEnabled &&
+                playerSettingsUiState.playerClockEndTimeEnabled &&
+                !isLiveTv,
+            qualityLabel = playerQualityControlLabel(),
+            onQualityClick = if (!isLiveTv && activeTorrentInfoHash == null) {
+                { openQualityPanel() }
+            } else {
+                null
+            },
+            onLiveExternalAudioClick = if (isLiveTv && !isIos) {
+                { showExternalAudio = true }
+            } else null,
+            onChannelsClick = if (isLiveTv) {
+                { showLiveTvChannelsPanel = true }
+            } else {
+                null
+            },
             onLockToggle = {
                 if (playerControlsLocked) unlockPlayerControls() else lockPlayerControls()
             },
@@ -502,6 +595,46 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                             contentEndSeconds = contentEndIntervals.creditsStartSeconds(),
                         ),
                     )
+                }
+            },
+            providerCutsEnabled = playerSettingsUiState.providerSceneSkipEnabled,
+            // Show المقص for Cinemana/CEE by manifest id, by provider name
+            // (resume/download paths may lose the addon id), or whenever
+            // scene-skip timings/payload are present for this source.
+            onProviderCutsClick = if (!providerCutsVisible(
+                    isLiveTv = isLiveTv,
+                    providerAddonId = activeProviderAddonId,
+                    providerName = activeProviderName,
+                    hasTimings = providerTimings != null,
+                    hasSceneSkipPayload = activeSceneSkip != null,
+                )) null else {
+                {
+                    // Test 12: button appeared but seemed unpressable. The
+                    // toggle was silent (subtle tint only) and the surface
+                    // tap could hide controls, so nothing visibly happened.
+                    // Keep controls up, toast the new state, and if enabling
+                    // while inside a cut range jump past it immediately
+                    // (also when paused, where the auto-skip effect waits).
+                    val next = !playerSettingsUiState.providerSceneSkipEnabled
+                    PlayerSettingsRepository.setProviderSceneSkipEnabled(next)
+                    controlsVisible = true
+                    controlsActivityTick += 1
+                    NuvioToastController.show(
+                        if (next) providerCutsOnText else providerCutsOffText,
+                    )
+                    if (next && playerControllerSourceUrl == activeSourceUrl) {
+                        val target = providerTimings?.nextSeek(
+                            playbackSnapshot.positionMs,
+                            playbackSnapshot.durationMs,
+                            true,
+                        )
+                        if (target != null && playbackSnapshot.durationMs > 0L) {
+                            playerController?.seekTo(
+                                target.coerceAtMost(playbackSnapshot.durationMs - 1),
+                            )
+                            scheduleProgressSyncAfterSeek()
+                        }
+                    }
                 }
             },
             onSubmitIntroClick = if (
@@ -677,6 +810,8 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         onNextEpisodeAutoPlayCountdownChanged = { nextEpisodeAutoPlayCountdown = it },
         onNextEpisodeAutoPlaySourceNameChanged = { nextEpisodeAutoPlaySourceName = it },
         showAudioModal = showAudioModal,
+        audioSelectorStyle = nuvioEnhancedSettingsUiState.audioSelectorStyle,
+        subtitleSelectorStyle = nuvioEnhancedSettingsUiState.subtitleSelectorStyle,
         audioTracks = serverAudioTracks.ifEmpty { audioTracks },
         selectedAudioIndex = serverAudioTracks.firstOrNull { it.isSelected }?.index ?: selectedAudioIndex,
         onAudioTrackSelected = { index ->
@@ -715,7 +850,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         } else {
             serverSubtitleTracks.firstOrNull { it.isSelected }?.index ?: -1
         },
-        addonSubtitles = visibleAddonSubtitles,
+        addonSubtitles = (visibleAddonSubtitles + listOfNotNull(currentGeminiSubtitle, currentGeminiEmbeddedSubtitle)).distinctBy { it.selectionKey },
         selectedAddonSubtitleId = selectedAddonSubtitleId,
         isLoadingAddonSubtitles = isLoadingAddonSubtitles,
         subtitleStyle = activeSubtitleStyle,
@@ -747,7 +882,17 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             selectedSubtitleIndex = -1
             useCustomSubtitles = true
             preferredSubtitleSelectionApplied = true
-            persistAddonSubtitlePreference(addon)
+            if (addon.selectionKey == currentGeminiSubtitle?.selectionKey) {
+                // Selecting the Gemini translation resumes/completes it
+                // instead of persisting it as an add-on preference.
+                activeVideoId?.let { geminiRequestedSubtitle = it to addon.selectionKey }
+            } else if (addon.addonName != "Gemini") {
+                if (addon.selectionKey == currentGeminiSubtitle?.selectionKey) {
+                 activeVideoId?.let { geminiRequestedSubtitle = it to addon.selectionKey }
+             } else {
+                 persistAddonSubtitlePreference(addon)
+             }
+            }
             attachSelectedAddonSubtitleWithAutoSync(addon.url) // AutoSync hook
             if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
         },
@@ -771,7 +916,10 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         },
         onVideoSettingsModalDismissed = { showVideoSettingsModal = false },
         showSourcesPanel = showSourcesPanel,
-        sourceStreamsState = sourceStreamsState,
+        sourceStreamsState = com.nuvio.app.features.streams.orderedSourcesWithDownload(
+            sourceStreamsState, parentMetaId, activeVideoId, activeSeasonNumber, activeEpisodeNumber,
+            stringResource(Res.string.stream_source_downloads),
+        ),
         contentTitle = title,
         activeEpisodeTitle = activeEpisodeTitle,
         currentStream = PlayerCurrentStream(
@@ -875,6 +1023,40 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             showSubmitIntroModal = false
         },
     )
+    if (!isLiveTv) {
+        Box(Modifier.fillMaxSize()) {
+            GeminiSubtitleAction(this@RenderPlayerModals, Modifier.align(Alignment.TopEnd).padding(16.dp))
+        }
+    }
+    PlayerQualityPanel(
+        visible = showQualityPanel,
+        state = cachedBuiltinQualities().takeIf { it.isNotEmpty() }
+            ?.asBuiltinQualityState(activeSourceUrl) ?: playerQualityState,
+        selectedQualityId = cachedBuiltinQualities().firstOrNull { it.playableDirectUrl == activeSourceUrl }
+            ?.playableDirectUrl ?: selectedPlayerQualityId,
+        currentResolutionLabel = currentQualityPanelResolutionLabel(),
+        onQualitySelected = { qualityId -> selectPlayerQuality(qualityId) },
+        onDismiss = {
+            showQualityPanel = false
+            controlsVisible = true
+        },
+    )
+    if (!isLiveTv) {
+        Box(Modifier.fillMaxSize()) {
+            GeminiSubtitleAction(this@RenderPlayerModals, Modifier.align(Alignment.TopEnd).padding(16.dp))
+        }
+    }
+    if (isLiveTv) {
+        LiveTvChannelsPanel(
+            visible = showLiveTvChannelsPanel,
+            currentStreamUrl = activeSourceUrl,
+            onChannelSelected = { channel -> switchToLiveTvChannel(channel) },
+            onDismiss = {
+                showLiveTvChannelsPanel = false
+                controlsVisible = true
+            },
+        )
+    }
     StreamInfoOverlay(
         visible = showStreamInfo,
         addonName = activeProviderName,
@@ -904,4 +1086,84 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             onDismiss = { showSwitchEngineConfirm = false },
         )
     }
+}
+
+private fun PlayerScreenRuntime.openQualityPanel() {
+    showQualityPanel = true
+    showSourcesPanel = false
+    showEpisodesPanel = false
+    showAudioModal = false
+    showSubtitleModal = false
+    showVideoSettingsModal = false
+    showLiveTvChannelsPanel = false
+    controlsVisible = false
+}
+
+private fun PlayerScreenRuntime.playerQualityControlLabel(): String {
+    cachedBuiltinQualities().firstOrNull { it.playableDirectUrl == activeSourceUrl }
+        ?.let { return "${it.builtinResolution()}p".toPlayerQualityButtonName() }
+    if (playerQualityState.isLoading) return playbackResolutionLabel(forButton = true) ?: "Quality"
+    val label = playerQualityState.labelFor(selectedPlayerQualityId, forButton = true)
+    if (!label.isNullOrBlank()) {
+        return if (selectedPlayerQualityId == null && playerQualityState.hasSelectableQualities) {
+            "Auto $label"
+        } else {
+            label
+        }
+    }
+    return playbackResolutionLabel(forButton = true) ?: "Quality"
+}
+
+private fun PlayerScreenRuntime.currentQualityPanelResolutionLabel(): String? {
+    playbackResolutionLabel(forButton = false)?.let { return it }
+    return playerQualityState.labelFor(selectedPlayerQualityId, forButton = false)
+}
+
+private fun PlayerScreenRuntime.playbackResolutionLabel(forButton: Boolean): String? =
+    playerQualityNameForResolution(
+        width = playbackSnapshot.videoWidth,
+        height = playbackSnapshot.videoHeight,
+        forButton = forButton,
+    )
+
+private fun PlayerScreenRuntime.selectPlayerQuality(qualityId: String?) {
+    val cached = cachedBuiltinQualities()
+    if (cached.isNotEmpty()) {
+        val selected = cached.firstOrNull { it.playableDirectUrl == qualityId } ?: cached.first()
+        if (selected.playableDirectUrl != activeSourceUrl) switchToSource(selected)
+        showQualityPanel = false
+        controlsVisible = true
+        return
+    }
+    val playbackUrl = if (qualityId == null || qualityId == PlayerQualityAutoId) {
+        playerQualitySourceUrl ?: playerQualityState.sourceUrl.takeIf { it.isNotBlank() }
+    } else {
+        playerQualityState.playbackUrlFor(qualityId)
+    } ?: return
+    if (activeSourceUrl == playbackUrl && selectedPlayerQualityId == qualityId) {
+        showQualityPanel = false
+        controlsVisible = true
+        return
+    }
+    val resumePositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
+    audioTracks.firstOrNull { it.index == selectedAudioIndex || it.isSelected }?.let { currentAudio ->
+        persistAudioPreference(currentAudio)
+    }
+    speedBoostRestoreSpeed = null
+    isHoldToSpeedGestureActive = false
+    selectedPlayerQualityId = qualityId
+    activeSourceUrl = playbackUrl
+    activeInitialPositionMs = resumePositionMs
+    activeInitialProgressFraction = null
+    initialSeekApplied = resumePositionMs <= 0L
+    shouldPlay = true
+    playerController = null
+    playerControllerSourceUrl = null
+    playbackSnapshot = PlayerPlaybackSnapshot()
+    initialLoadCompleted = false
+    trackPreferenceRestoreApplied = false
+    preferredAudioSelectionApplied = false
+    preferredSubtitleSelectionApplied = false
+    showQualityPanel = false
+    controlsVisible = true
 }

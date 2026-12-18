@@ -29,11 +29,14 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.GraphicEq
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -105,6 +108,12 @@ internal fun PlayerControlsShell(
     onNextEpisodeClick: (() -> Unit)? = null,
     onInteraction: () -> Unit = {},
     showPlaybackControls: Boolean = true,
+    showDeviceStatusOverlay: Boolean = false,
+    showClockEndTime: Boolean = false,
+    qualityLabel: String? = null,
+    onQualityClick: (() -> Unit)? = null,
+    onChannelsClick: (() -> Unit)? = null,
+    onLiveExternalAudioClick: (() -> Unit)? = null,
     onLockToggle: () -> Unit,
     onBack: () -> Unit,
     onPartyClick: (() -> Unit)? = null,
@@ -122,6 +131,8 @@ internal fun PlayerControlsShell(
     chapters: List<PlayerChapter> = emptyList(),
     onChaptersClick: (() -> Unit)? = null,
     onOpenInExternalPlayer: (() -> Unit)? = null,
+    providerCutsEnabled: Boolean = false,
+    onProviderCutsClick: (() -> Unit)? = null,
     onSubmitIntroClick: (() -> Unit)? = null,
     onSwitchEngineClick: (() -> Unit)? = null,
     onStreamInfoClick: () -> Unit = {},
@@ -172,6 +183,8 @@ internal fun PlayerControlsShell(
             onStreamInfoClick = onStreamInfoClick,
             onSubmitIntroClick = onSubmitIntroClick,
             onSwitchEngineClick = onSwitchEngineClick,
+            providerCutsEnabled = providerCutsEnabled,
+            onProviderCutsClick = onProviderCutsClick,
             gestureController = gestureController,
             dimmed = !showPlaybackControls,
             onWake = onWake,
@@ -223,6 +236,31 @@ internal fun PlayerControlsShell(
                 .fillMaxSize()
                 .padding(horizontal = horizontalSafePadding),
         ) {
+            val showQuietDeviceStatusOverlay = showDeviceStatusOverlay &&
+                !showPlaybackControls && !showParentalGuide && !isLocked
+            if (showQuietDeviceStatusOverlay) {
+                PlayerDeviceStatusOverlay(
+                    status = rememberPlayerDeviceStatus(),
+                    playbackSnapshot = playbackSnapshot,
+                    metrics = metrics,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeContent.only(WindowInsetsSides.Top))
+                        .padding(top = metrics.verticalPadding / 4),
+                )
+            }
+            if (showClockEndTime && showPlaybackControls) {
+                PlayerClockEndTimeOverlay(
+                    playbackSnapshot = playbackSnapshot,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.safeContent.only(WindowInsetsSides.Top))
+                        .padding(
+                            end = metrics.horizontalPadding,
+                            top = metrics.verticalPadding / 4 + 52.dp,
+                        ),
+                )
+            }
             if (useLegacyLayout) {
                 PlayerHeader(
                     title = title,
@@ -243,6 +281,8 @@ internal fun PlayerControlsShell(
                     onOpenInExternalPlayer = onOpenInExternalPlayer,
                     onPartyClick = onPartyClick,
                     partyActive = partyActive,
+                    providerCutsEnabled = providerCutsEnabled,
+                    onProviderCutsClick = onProviderCutsClick,
                     onBack = onBack,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -263,6 +303,8 @@ internal fun PlayerControlsShell(
                         onPartyClick = onPartyClick,
                         partyActive = partyActive,
                         onSwitchEngineClick = onSwitchEngineClick,
+                        providerCutsEnabled = providerCutsEnabled,
+                        onProviderCutsClick = onProviderCutsClick,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .windowInsetsPadding(WindowInsets.safeContent.only(WindowInsetsSides.Top))
@@ -318,6 +360,10 @@ internal fun PlayerControlsShell(
                     onAudioClick = onAudioClick,
                     onSourcesClick = onSourcesClick,
                     onEpisodesClick = onEpisodesClick,
+                    qualityLabel = qualityLabel,
+                    onQualityClick = onQualityClick,
+                    onChannelsClick = onChannelsClick,
+                    onLiveExternalAudioClick = onLiveExternalAudioClick,
                     chapters = chapters,
                     onChaptersClick = onChaptersClick,
                     modifier = Modifier
@@ -377,6 +423,10 @@ internal fun PlayerControlsShell(
                         onOpenInExternalPlayer = onOpenInExternalPlayer,
                         onStreamInfoClick = onStreamInfoClick,
                         onSubmitIntroClick = onSubmitIntroClick,
+                        qualityLabel = qualityLabel,
+                        onQualityClick = onQualityClick,
+                        onChannelsClick = onChannelsClick,
+                        onLiveExternalAudioClick = onLiveExternalAudioClick,
                         onInteraction = onInteraction,
                     )
                 }
@@ -396,6 +446,8 @@ private fun PlayerHeader(
     metrics: PlayerLayoutMetrics,
     isLocked: Boolean,
     showActions: Boolean,
+    providerCutsEnabled: Boolean,
+    onProviderCutsClick: (() -> Unit)?,
     onSubmitIntroClick: (() -> Unit)?,
     parentalWarnings: List<ParentalWarning>,
     showParentalGuide: Boolean,
@@ -496,6 +548,19 @@ private fun PlayerHeader(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (onProviderCutsClick != null) {
+                        PlayerHeaderIconButton(
+                            icon = Icons.Rounded.ContentCut,
+                            contentDescription = stringResource(
+                                if (providerCutsEnabled) Res.string.provider_cuts_on else Res.string.provider_cuts_off
+                            ),
+                            buttonSize = metrics.headerIconSize + 16.dp,
+                            iconSize = metrics.headerIconSize,
+                            tint = Color.White,
+                            selected = providerCutsEnabled,
+                            onClick = onProviderCutsClick,
+                        )
+                    }
                     if (onSubmitIntroClick != null) {
                         PlayerHeaderIconButton(
                             icon = Icons.Rounded.Flag,
@@ -566,12 +631,23 @@ internal fun PlayerHeaderIconButton(
     iconSize: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
     tint: Color = Color.White,
+    selected: Boolean = false,
 ) {
     Box(
         modifier = Modifier
             .size(buttonSize)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f))
+            .background(
+                if (selected) Color.White.copy(alpha = 0.14f)
+                else Color.Black.copy(alpha = 0.35f),
+            )
+            .then(
+                if (selected) {
+                    Modifier.border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                } else {
+                    Modifier
+                },
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -693,6 +769,10 @@ private fun ProgressControls(
     onAudioClick: () -> Unit,
     onSourcesClick: (() -> Unit)? = null,
     onEpisodesClick: (() -> Unit)? = null,
+    qualityLabel: String? = null,
+    onQualityClick: (() -> Unit)? = null,
+    onChannelsClick: (() -> Unit)? = null,
+    onLiveExternalAudioClick: (() -> Unit)? = null,
     chapters: List<PlayerChapter> = emptyList(),
     onChaptersClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -755,6 +835,26 @@ private fun ProgressControls(
                         painter = audioPainter,
                         onClick = onAudioClick,
                     )
+                    if (onQualityClick != null) {
+                        PlayerActionPillButton(
+                            label = qualityLabel?.takeIf { it.isNotBlank() } ?: "Quality",
+                            onClick = onQualityClick,
+                        )
+                    }
+                    if (onLiveExternalAudioClick != null) {
+                        PlayerActionPillButton(
+                            label = stringResource(Res.string.live_tv_external_audio),
+                            icon = Icons.Rounded.GraphicEq,
+                            onClick = onLiveExternalAudioClick,
+                        )
+                    }
+                    if (onChannelsClick != null) {
+                        PlayerActionPillButton(
+                            label = stringResource(Res.string.live_tv_player_channels),
+                            icon = Icons.Rounded.Tv,
+                            onClick = onChannelsClick,
+                        )
+                    }
                     if (onChaptersClick != null) {
                         PlayerActionPillButton(
                             label = stringResource(Res.string.compose_player_chapters),

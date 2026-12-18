@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import com.nuvio.app.core.ui.NuvioShelfSection
@@ -68,6 +70,8 @@ private fun HomeCatalogRowSectionContent(
     onPosterLongClick: ((MetaPreview) -> Unit)?,
 ) {
     val posterCardStyle = rememberPosterCardStyleUiState()
+    val currentWatchedKeys by rememberUpdatedState(watchedKeys)
+    val currentFullyWatchedSeriesKeys by rememberUpdatedState(fullyWatchedSeriesKeys)
 
     NuvioShelfSection(
         title = section.title,
@@ -83,9 +87,9 @@ private fun HomeCatalogRowSectionContent(
             item = item,
             useLandscapeBackdropMode = posterCardStyle.catalogLandscapeModeEnabled,
             isWatched = WatchingState.isPosterWatched(
-                watchedKeys = watchedKeys,
+                watchedKeys = currentWatchedKeys,
                 item = item,
-                fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                fullyWatchedSeriesKeys = currentFullyWatchedSeriesKeys,
             ),
             onClick = onPosterClick?.let { { it(item) } },
             onLongClick = onPosterLongClick?.let { { it(item) } },

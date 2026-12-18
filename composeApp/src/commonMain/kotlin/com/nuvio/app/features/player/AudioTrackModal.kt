@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +39,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.settings.NuvioAudioSelectorStyle
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_audio_amplification
 import nuvio.composeapp.generated.resources.compose_player_audio_amplification_keep
@@ -60,8 +68,9 @@ private const val AUDIO_DELAY_HOLD_FAST_AFTER_MS = 2_000L
 private val AUDIO_PANEL_SIDE_BY_SIDE_MIN_WIDTH = 760.dp
 
 @Composable
-fun AudioTrackModal(
+internal fun AudioTrackModal(
     visible: Boolean,
+    selectorStyle: NuvioAudioSelectorStyle = NuvioAudioSelectorStyle.Nuvio,
     audioTracks: List<AudioTrack>,
     selectedIndex: Int,
     onTrackSelected: (Int) -> Unit,
@@ -82,6 +91,31 @@ fun AudioTrackModal(
     nightMode: NightMode = NightMode.OFF,
     onNightModeChanged: (NightMode) -> Unit = {},
 ) {
+    if (selectorStyle == NuvioAudioSelectorStyle.Enhanced) {
+        EnhancedAudioTrackModal(
+            visible = visible,
+            audioTracks = audioTracks,
+            selectedIndex = selectedIndex,
+            onTrackSelected = onTrackSelected,
+            onDismiss = onDismiss,
+            modifier = modifier,
+            showAudioDelay = showAudioDelay,
+            audioDelayMs = audioDelayMs,
+            onAudioDelayChanged = onAudioDelayChanged,
+            showAudioAmplification = showAudioAmplification,
+            audioAmplificationDb = audioAmplificationDb,
+            keepAudioAmplification = keepAudioAmplification,
+            onAudioAmplificationChanged = onAudioAmplificationChanged,
+            onKeepAudioAmplificationChanged = onKeepAudioAmplificationChanged,
+            showCenterMix = showCenterMix,
+            centerMixLevelDb = centerMixLevelDb,
+            onCenterMixLevelChanged = onCenterMixLevelChanged,
+            showNightMode = showNightMode,
+            nightMode = nightMode,
+            onNightModeChanged = onNightModeChanged,
+        )
+        return
+    }
     PlayerOverlayScaffold(
         visible = visible,
         onDismiss = onDismiss,
@@ -515,6 +549,133 @@ private fun AudioTrackRow(
                     .padding(start = 8.dp)
                     .size(20.dp),
             )
+        }
+    }
+}
+
+/**
+ * Enhanced selector style: the centered-card presentation from the Enhanced fork, adapted
+ * to the official modal so the delay/amplification/center-mix/night-mode adjustments the
+ * official audio modal gained stay reachable in this style too.
+ */
+@Composable
+private fun EnhancedAudioTrackModal(
+    visible: Boolean,
+    audioTracks: List<AudioTrack>,
+    selectedIndex: Int,
+    onTrackSelected: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    showAudioDelay: Boolean = false,
+    audioDelayMs: Int = 0,
+    onAudioDelayChanged: (Int) -> Unit = {},
+    showAudioAmplification: Boolean = false,
+    audioAmplificationDb: Int = 0,
+    keepAudioAmplification: Boolean = false,
+    onAudioAmplificationChanged: (Int) -> Unit = {},
+    onKeepAudioAmplificationChanged: (Boolean) -> Unit = {},
+    showCenterMix: Boolean = false,
+    centerMixLevelDb: Int = 0,
+    onCenterMixLevelChanged: (Int) -> Unit = {},
+    showNightMode: Boolean = false,
+    nightMode: NightMode = NightMode.OFF,
+    onNightModeChanged: (NightMode) -> Unit = {},
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .clickable(
+                    indication = null,
+                    interactionSource = androidx.compose.runtime.remember { MutableInteractionSource() },
+                    onClick = onDismiss,
+                )
+                .background(colorScheme.scrim.copy(alpha = 0.52f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(0.92f)
+                    .heightIn(max = 640.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colorScheme.surface.copy(alpha = 0.96f))
+                    .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.8f), RoundedCornerShape(24.dp))
+                    .clickable(
+                        indication = null,
+                        interactionSource = androidx.compose.runtime.remember { MutableInteractionSource() },
+                        onClick = {},
+                    )
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(Res.string.compose_player_audio_tracks),
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                if (audioTracks.isEmpty()) {
+                    Text(
+                        text = stringResource(Res.string.compose_player_no_audio_tracks_available),
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+                } else {
+                    audioTracks.forEach { track ->
+                        val selected = track.index == selectedIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) colorScheme.primaryContainer
+                                    else colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                )
+                                .clickable { onTrackSelected(track.index) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = localizedTrackDisplayName(track.label, track.language, track.index),
+                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (showAudioDelay) {
+                    AudioDelaySection(delayMs = audioDelayMs, onDelayChanged = onAudioDelayChanged)
+                }
+                if (showAudioAmplification) {
+                    AudioAmplificationSection(
+                        gainDb = audioAmplificationDb,
+                        keep = keepAudioAmplification,
+                        onGainChanged = onAudioAmplificationChanged,
+                        onKeepChanged = onKeepAudioAmplificationChanged,
+                    )
+                }
+                if (showCenterMix) {
+                    CenterMixSection(levelDb = centerMixLevelDb, onLevelChanged = onCenterMixLevelChanged)
+                }
+                if (showNightMode) {
+                    NightModeSection(mode = nightMode, onModeChanged = onNightModeChanged)
+                }
+            }
         }
     }
 }

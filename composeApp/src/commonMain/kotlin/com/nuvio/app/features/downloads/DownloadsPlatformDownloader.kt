@@ -56,4 +56,9 @@ internal expect object DownloadsPlatformDownloader {
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
     fun openDownloadsDirectory(): Boolean
+
+    fun cacheSubtitleFiles(
+        subtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
+        companionBaseFileName: String,
+    ): List<com.nuvio.app.features.streams.StreamSubtitle>
 }

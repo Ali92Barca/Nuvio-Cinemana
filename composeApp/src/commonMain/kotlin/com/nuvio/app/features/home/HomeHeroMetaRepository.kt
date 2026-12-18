@@ -117,6 +117,10 @@ internal fun MetaPreview.withHeroMeta(meta: HomeHeroMeta): MetaPreview {
     val details = meta.details
     return copy(
         genres = details?.genres?.takeIf { it.isNotEmpty() } ?: genres,
+        description = details?.description?.takeIf { it.isNotBlank() } ?: description,
+        banner = details?.background?.takeIf { it.isNotBlank() } ?: banner,
+        poster = details?.poster?.takeIf { it.isNotBlank() } ?: poster,
+        logo = details?.logo?.takeIf { it.isNotBlank() } ?: logo,
         imdbRating = details?.imdbRating?.takeIf { it.isNotBlank() } ?: imdbRating,
         runtime = details?.runtime?.takeIf { it.isNotBlank() } ?: runtime,
         status = details?.status?.takeIf { it.isNotBlank() } ?: status,

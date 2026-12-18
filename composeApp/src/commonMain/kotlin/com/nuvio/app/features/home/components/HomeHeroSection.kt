@@ -2,6 +2,7 @@ package com.nuvio.app.features.home.components
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +29,13 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,7 +74,17 @@ import com.nuvio.app.core.ui.ScreenActivityEffect
 import com.nuvio.app.core.ui.heroStretchZoom
 import com.nuvio.app.core.ui.centeredVerticalBarPadding
 import com.nuvio.app.core.ui.withVerticalBar
+import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.core.build.TrailerPlaybackMode
+import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.details.components.HeroTrailerPlayerSurface
+import com.nuvio.app.features.details.components.RatingsRow
+import com.nuvio.app.features.details.selectHeroTrailer
+import com.nuvio.app.features.details.youtubePlaybackUrl
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.settings.NuvioHeroArtworkSource
+import com.nuvio.app.features.settings.NuvioHeroDisplayMode
+import com.nuvio.app.features.trailer.TrailerPlaybackResolver
 import com.nuvio.app.features.home.stableKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -99,7 +119,7 @@ internal data class HomeHeroLayout(
 )
 
 @Composable
-fun HomeHeroSection(
+internal fun HomeHeroSection(
     items: List<MetaPreview>,
     modifier: Modifier = Modifier,
     viewportHeight: Dp? = null,
@@ -109,8 +129,36 @@ fun HomeHeroSection(
     showImdbRating: Boolean = true,
     showMdbListRatings: Boolean = false,
     ratingOrder: List<String> = emptyList(),
+    heroDisplayMode: NuvioHeroDisplayMode = NuvioHeroDisplayMode.Balanced,
+    heroArtworkSource: NuvioHeroArtworkSource = NuvioHeroArtworkSource.Backdrop,
+    posterArtHeroEnabled: Boolean = false,
+    streamingShowcaseHeroEnabled: Boolean = false,
+    streamingShowcaseVideoPreviewEnabled: Boolean = true,
+    streamingShowcaseVideoPreviewSoundEnabled: Boolean = true,
+    compactMetadata: Boolean = true,
+    showRatings: Boolean = true,
+    ratingsAboveMetadata: Boolean = false,
+    showOverview: Boolean = false,
+    showDetailsButton: Boolean = true,
+    originalNuvioHeroBannerEnabled: Boolean = false,
     onItemClick: ((MetaPreview) -> Unit)? = null,
+    onPlayClick: ((MetaPreview) -> Unit)? = null,
+    onSaveClick: ((MetaPreview) -> Unit)? = null,
+    onStreamingShowcaseVideoPreviewSoundChange: ((Boolean) -> Unit)? = null,
+    isSaved: (MetaPreview) -> Boolean = { false },
 ) {
+    // Enhanced hero controls (Test 8) adapted onto the official hero: the
+    // original-banner toggle restores the untouched official presentation.
+    val effectivePosterArt = posterArtHeroEnabled && !originalNuvioHeroBannerEnabled
+    val effectiveShowcase = streamingShowcaseHeroEnabled && !originalNuvioHeroBannerEnabled
+    val effectiveDisplayMode = if (originalNuvioHeroBannerEnabled) {
+        NuvioHeroDisplayMode.Balanced
+    } else {
+        heroDisplayMode
+    }
+    val effectiveShowOverview = !originalNuvioHeroBannerEnabled &&
+        (showOverview || effectiveDisplayMode == NuvioHeroDisplayMode.InfoRich)
+    val effectiveShowRatings = originalNuvioHeroBannerEnabled || showRatings
     if (items.isEmpty()) return
 
     val pagerState = key(items.size) {
@@ -137,9 +185,15 @@ fun HomeHeroSection(
         }
     }
 
-    ScreenActivityEffect(autoScrollPage, items.size) { active ->
+    ScreenActivityEffect(autoScrollPage, items.size, effectiveShowcase, streamingShowcaseVideoPreviewEnabled) { active ->
         if (!active || items.size <= 1) return@ScreenActivityEffect
-        delay(HERO_AUTO_SCROLL_INTERVAL_MS)
+        delay(
+            if (effectiveShowcase && streamingShowcaseVideoPreviewEnabled) {
+                HERO_AUTO_SCROLL_INTERVAL_MS * 3
+            } else {
+                HERO_AUTO_SCROLL_INTERVAL_MS
+            },
+        )
         while (pagerState.isScrollInProgress) {
             delay(100L)
         }
@@ -200,6 +254,41 @@ fun HomeHeroSection(
             ?.let(items::get)
             ?: items[currentPage % items.size]
 
+        // Streaming-showcase video preview: resolve the current item's trailer
+        // (details are already fetched by HomeHeroMetaRepository, so peek hits).
+        val showcaseVideoSupported = AppFeaturePolicy.heroTrailerPlaybackSupported &&
+            AppFeaturePolicy.trailerPlaybackMode == TrailerPlaybackMode.IN_APP
+        var showcaseTrailerUrl by remember(currentItem.stableKey()) { mutableStateOf<String?>(null) }
+        var showcaseTrailerAudioUrl by remember(currentItem.stableKey()) { mutableStateOf<String?>(null) }
+        var showcaseTrailerReady by remember(currentItem.stableKey()) { mutableStateOf(false) }
+        var showcaseTrailerFinished by remember(currentItem.stableKey()) { mutableStateOf(false) }
+        LaunchedEffect(
+            currentItem.stableKey(),
+            effectiveShowcase,
+            streamingShowcaseVideoPreviewEnabled,
+            showcaseVideoSupported,
+        ) {
+            showcaseTrailerUrl = null
+            showcaseTrailerAudioUrl = null
+            showcaseTrailerReady = false
+            showcaseTrailerFinished = false
+            if (!effectiveShowcase || !streamingShowcaseVideoPreviewEnabled || !showcaseVideoSupported) {
+                return@LaunchedEffect
+            }
+            val details = MetaDetailsRepository.peek(currentItem.type, currentItem.id)
+                ?: runCatching { MetaDetailsRepository.fetch(currentItem.type, currentItem.id) }.getOrNull()
+            val candidate = selectHeroTrailer(details?.trailers.orEmpty()) ?: return@LaunchedEffect
+            val resolved = runCatching {
+                TrailerPlaybackResolver.resolveFromYouTubeUrl(candidate.youtubePlaybackUrl())
+            }.getOrNull()
+            if (resolved == null) {
+                showcaseTrailerFinished = true
+            } else {
+                showcaseTrailerUrl = resolved.videoUrl
+                showcaseTrailerAudioUrl = resolved.audioUrl
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -226,7 +315,14 @@ fun HomeHeroSection(
                 ) {
                     visiblePages.forEach { layer ->
                         key(layer.itemIndex) {
-                            val layerImageUrl = items[layer.itemIndex].banner ?: items[layer.itemIndex].poster
+                            val layerItem = items[layer.itemIndex]
+                            val layerImageUrl = when {
+                                effectivePosterArt -> layerItem.poster ?: layerItem.banner
+                                !originalNuvioHeroBannerEnabled &&
+                                    heroArtworkSource == NuvioHeroArtworkSource.Poster ->
+                                    layerItem.poster ?: layerItem.banner
+                                else -> layerItem.banner ?: layerItem.poster
+                            }
                             val backdropFocus = rememberBackdropFocusState(layerImageUrl)
                             AsyncImage(
                                 model = layerImageUrl,
@@ -283,6 +379,62 @@ fun HomeHeroSection(
                         ),
                 )
 
+                if (effectiveShowcase && showcaseTrailerUrl != null && !showcaseTrailerFinished) {
+                    HeroTrailerPlayerSurface(
+                        sourceUrl = showcaseTrailerUrl.orEmpty(),
+                        sourceAudioUrl = showcaseTrailerAudioUrl,
+                        playWhenReady = scrollOffsetPx < heroHeightPx * 0.74f,
+                        muted = !streamingShowcaseVideoPreviewSoundEnabled,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (showcaseTrailerReady) 1f else 0f },
+                        onReady = { showcaseTrailerReady = true },
+                        onEnded = {
+                            showcaseTrailerReady = false
+                            showcaseTrailerFinished = true
+                        },
+                        onError = {
+                            showcaseTrailerReady = false
+                            showcaseTrailerFinished = true
+                        },
+                    )
+                }
+
+                if (effectiveShowcase && streamingShowcaseVideoPreviewEnabled && showcaseVideoSupported) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 48.dp, end = 22.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                            .clickable(enabled = onStreamingShowcaseVideoPreviewSoundChange != null) {
+                                onStreamingShowcaseVideoPreviewSoundChange?.invoke(
+                                    !streamingShowcaseVideoPreviewSoundEnabled,
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (streamingShowcaseVideoPreviewSoundEnabled) {
+                                Icons.AutoMirrored.Rounded.VolumeDown
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeMute
+                            },
+                            contentDescription = stringResource(
+                                if (streamingShowcaseVideoPreviewSoundEnabled) {
+                                    Res.string.home_hero_preview_mute
+                                } else {
+                                    Res.string.home_hero_preview_unmute
+                                },
+                            ),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -315,9 +467,14 @@ fun HomeHeroSection(
                                     HeroContentBlock(
                                         item = item,
                                         layout = layout,
-                                        showImdbRating = showImdbRating,
-                                        showMdbListRatings = showMdbListRatings,
+                                        showImdbRating = showImdbRating && effectiveShowRatings,
+                                        showMdbListRatings = showMdbListRatings && effectiveShowRatings,
                                         ratingOrder = ratingOrder,
+                                        displayMode = effectiveDisplayMode,
+                                        compactMetadata = compactMetadata || originalNuvioHeroBannerEnabled,
+                                        ratingsAboveMetadata = ratingsAboveMetadata &&
+                                            !originalNuvioHeroBannerEnabled,
+                                        showOverview = effectiveShowOverview,
                                         onItemClick = onItemClick,
                                     )
                                 }
@@ -325,7 +482,73 @@ fun HomeHeroSection(
                         }
                     }
 
-                    if (!layout.isTablet) {
+                    if (effectiveShowcase && (onPlayClick != null || onSaveClick != null)) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (onPlayClick != null) {
+                                Surface(
+                                    modifier = Modifier.clickable { onPlayClick.invoke(currentItem) },
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    contentColor = MaterialTheme.colorScheme.background,
+                                    shape = RoundedCornerShape(40.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(Res.string.action_play),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                            if (onSaveClick != null) {
+                                val saved = isSaved(currentItem)
+                                Surface(
+                                    modifier = Modifier.clickable { onSaveClick.invoke(currentItem) },
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    contentColor = Color.White,
+                                    shape = RoundedCornerShape(40.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (saved) Icons.Rounded.Check else Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (saved) {
+                                                    Res.string.hero_remove_from_library
+                                                } else {
+                                                    Res.string.hero_add_to_library
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!layout.isTablet && (showDetailsButton || originalNuvioHeroBannerEnabled)) {
                         Spacer(modifier = Modifier.height(14.dp))
                         Surface(
                             modifier = Modifier
@@ -432,6 +655,10 @@ private fun HeroContentBlock(
     showImdbRating: Boolean,
     showMdbListRatings: Boolean,
     ratingOrder: List<String>,
+    displayMode: NuvioHeroDisplayMode = NuvioHeroDisplayMode.Balanced,
+    compactMetadata: Boolean = true,
+    ratingsAboveMetadata: Boolean = false,
+    showOverview: Boolean = false,
     onItemClick: ((MetaPreview) -> Unit)?,
 ) {
     var logoLoadError by remember(item.type, item.id, item.logo) {
@@ -480,14 +707,53 @@ private fun HeroContentBlock(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-        HomeHeroMetaRows(
-            item = item,
-            isTablet = layout.isTablet,
-            showImdbRating = showImdbRating,
-            showMdbListRatings = showMdbListRatings,
-            ratingOrder = ratingOrder,
-        )
+        if (ratingsAboveMetadata && item.externalRatings.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(if (compactMetadata) 8.dp else 12.dp))
+            RatingsRow(
+                ratings = item.externalRatings,
+                maxItems = 3,
+                order = ratingOrder,
+            )
+        }
+        if (displayMode != NuvioHeroDisplayMode.Cinematic) {
+            Spacer(modifier = Modifier.height(if (compactMetadata) 8.dp else 12.dp))
+            HomeHeroMetaRows(
+                item = item,
+                isTablet = layout.isTablet,
+                showImdbRating = showImdbRating && !ratingsAboveMetadata,
+                showMdbListRatings = showMdbListRatings && !ratingsAboveMetadata,
+                ratingOrder = ratingOrder,
+            )
+        }
+        if (displayMode == NuvioHeroDisplayMode.InfoRich && item.genres.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = item.genres.take(4).joinToString("  ·  "),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82f),
+                textAlign = if (layout.isTablet) TextAlign.Start else TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (showOverview) {
+            item.description?.trim()?.takeIf { it.isNotBlank() }?.let { overview ->
+                Spacer(modifier = Modifier.height(if (compactMetadata) 8.dp else 12.dp))
+                Text(
+                    text = overview,
+                    modifier = Modifier.fillMaxWidth(if (layout.isTablet) 0.92f else 0.94f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
+                    textAlign = if (layout.isTablet) TextAlign.Start else TextAlign.Center,
+                    maxLines = when (displayMode) {
+                        NuvioHeroDisplayMode.Cinematic -> 2
+                        NuvioHeroDisplayMode.Balanced -> 3
+                        NuvioHeroDisplayMode.InfoRich -> 4
+                    },
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

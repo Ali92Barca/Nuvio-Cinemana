@@ -15,6 +15,7 @@ import com.nuvio.app.features.details.MetaDetailsUiState
 import com.nuvio.app.features.details.MetaScreenSettingsUiState
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.p2p.P2pSettingsUiState
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsUiState
 import com.nuvio.app.features.p2p.P2pStreamingState
 import com.nuvio.app.features.player.skip.NextEpisodeInfo
 import com.nuvio.app.features.player.skip.SkipInterval
@@ -85,6 +86,7 @@ internal class PlayerScreenRuntime(
     lateinit var hapticFeedback: HapticFeedback
 
     var playerSettingsUiState by mutableStateOf(PlayerSettingsUiState())
+    var nuvioEnhancedSettingsUiState by mutableStateOf(NuvioEnhancedSettingsUiState())
     var p2pSettingsUiState by mutableStateOf(P2pSettingsUiState())
     var p2pStreamingState by mutableStateOf<P2pStreamingState>(P2pStreamingState.Idle)
     var metaScreenSettingsUiState: MetaScreenSettingsUiState = MetaScreenSettingsUiState()
@@ -140,6 +142,7 @@ internal class PlayerScreenRuntime(
     var activeStreamFilename by mutableStateOf(sourceFilenameFromUrl(sourceUrl))
     var activeProviderName by mutableStateOf(providerName)
     var activeProviderAddonId by mutableStateOf(providerAddonId)
+    var activeSceneSkip by mutableStateOf(args.sceneSkipData?.let { args.sourceUrl to it })
     var activeStream by mutableStateOf(args.stream)
     var currentStreamBingeGroup by mutableStateOf(initialBingeGroup)
     var currentStreamFilename by mutableStateOf(args.stream?.behaviorHints?.filename)
@@ -205,6 +208,12 @@ internal class PlayerScreenRuntime(
     var lastAddonPlayerAction: AddonPlayerAction? = null
 
     var showSourcesPanel by mutableStateOf(false)
+    var showQualityPanel by mutableStateOf(false)
+    var showLiveTvChannelsPanel by mutableStateOf(false)
+    var playerQualityState by mutableStateOf(PlayerQualitySelectionState())
+    var selectedPlayerQualityId by mutableStateOf<String?>(null)
+    /** Original (master) URL the quality variants were resolved from, while a variant plays. */
+    var playerQualitySourceUrl: String? = null
     var showEpisodesPanel by mutableStateOf(false)
     var showChaptersPanel by mutableStateOf(false)
     /** The file's chapters, sorted; empty when it has fewer than two. */
@@ -219,6 +228,7 @@ internal class PlayerScreenRuntime(
     var episodeStreamsPanelState by mutableStateOf(EpisodeStreamsPanelState())
     var playerMetaVideos by mutableStateOf<List<MetaVideo>>(emptyList())
     var playerMeta by mutableStateOf<MetaDetails?>(null)
+    var providerTimings by mutableStateOf<ProviderSceneTimings?>(null)
     var skipIntervals by mutableStateOf<List<SkipInterval>>(emptyList())
     /**
      * The credits marker of the current item, resolved even when the skip buttons are turned off.
@@ -270,13 +280,20 @@ internal class PlayerScreenRuntime(
 
     var showAudioModal by mutableStateOf(false)
     var showSubtitleModal by mutableStateOf(false)
+    var geminiSubtitle by mutableStateOf<Pair<String, AddonSubtitle>?>(null)
+    var geminiRequestedSubtitle by mutableStateOf<Pair<String, String>?>(null)
+    var geminiTranslationRunning by mutableStateOf(false)
+    var geminiEmbeddedRequest by mutableStateOf<Pair<String, Int>?>(null)
+    var geminiEmbeddedText by mutableStateOf<String?>(null)
+    var geminiEmbeddedSubtitle by mutableStateOf<Pair<String, AddonSubtitle>?>(null)
     var showVideoSettingsModal by mutableStateOf(false)
     var showStreamInfo by mutableStateOf(false)
     var showPartyPanel by mutableStateOf(false)
     var showPartyChat by mutableStateOf(false)
     val isPanelOpen: Boolean
         get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showStreamInfo ||
-            showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal
+            showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal ||
+            showQualityPanel || showLiveTvChannelsPanel
     var partyBehind by mutableStateOf(false)
     var partyBehindMs by mutableStateOf<Long?>(null)
     var partyRateNudge: Float? = null

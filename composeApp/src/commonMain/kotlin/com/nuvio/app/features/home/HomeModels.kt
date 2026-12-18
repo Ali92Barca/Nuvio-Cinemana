@@ -3,6 +3,7 @@ package com.nuvio.app.features.home
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.catalog.CatalogTarget
 import com.nuvio.app.features.details.MetaExternalRating
+import com.nuvio.app.navigation.DetailEpisodeFocus
 
 data class MetaPreview(
     val id: String,
@@ -27,6 +28,14 @@ data class MetaPreview(
     val ageRating: String? = null,
     val language: String? = null,
     val externalRatings: List<MetaExternalRating> = emptyList(),
+    val imdbId: String? = null,
+    val preferredPoster: String? = null,
+    // Set only by a Friends-activity episode tap: openPreview turns this into
+    // DetailRoute.episodeFocus so details lands on that exact season/episode
+    // (selected season, scrolled-to episode, primary play/sources for it)
+    // instead of the general show page. Null for every normal poster, and
+    // for friend movie cards, so those open exactly as before.
+    val episodeFocus: DetailEpisodeFocus? = null,
 )
 
 fun MetaPreview.stableKey(): String = "$type:$id"

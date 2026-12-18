@@ -281,6 +281,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     activeStreamSubtitle = stream.streamSubtitle
     activeProviderName = stream.addonName
     activeProviderAddonId = stream.addonId
+    activeSceneSkip = stream.sceneSkipData?.let { activeSourceUrl to it }
     activeStream = stream
     currentStreamBingeGroup = stream.behaviorHints.bingeGroup
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints)
@@ -398,6 +399,7 @@ internal fun PlayerScreenRuntime.switchToSource(
     activeStreamFilename = streamPlaybackFilename(stream, url)
     activeProviderName = stream.addonName
     activeProviderAddonId = stream.addonId
+    activeSceneSkip = stream.sceneSkipData?.let { activeSourceUrl to it }
     activeStream = stream
     currentStreamBingeGroup = stream.behaviorHints.bingeGroup
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints, url)
@@ -697,6 +699,7 @@ private fun PlayerScreenRuntime.applyEpisodeStreamMetadata(
     activeStreamFilename = streamPlaybackFilename(stream, stream.playableDirectUrl.orEmpty())
     activeProviderName = stream.addonName
     activeProviderAddonId = stream.addonId
+    activeSceneSkip = stream.sceneSkipData?.let { activeSourceUrl to it }
     activeStream = stream
     currentStreamBingeGroup = stream.behaviorHints.bingeGroup
     currentStreamFilename = stream.behaviorHints.filename
@@ -733,6 +736,7 @@ internal fun PlayerScreenRuntime.saveDirectStreamForReuse(
         streamName = stream.streamLabel,
         addonName = stream.addonName,
         addonId = stream.addonId,
+        sceneSkipData = stream.sceneSkipData,
         requestHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
         responseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
         filename = stream.behaviorHints.filename,

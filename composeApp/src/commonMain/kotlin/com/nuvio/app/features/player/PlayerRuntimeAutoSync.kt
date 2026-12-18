@@ -89,6 +89,8 @@ internal fun PlayerScreenRuntime.BindAutoSyncRuntimeEffects() {
                 mergeStreamAndAddonSubtitles(
                     repositorySubtitles,
                     externalSubtitles,
+                    sourceProviderAddonId = activeProviderAddonId,
+                    sourceProviderName = activeProviderName,
                 ).toAutoSyncCandidates(headersByUrl),
             )
         }

@@ -33,6 +33,7 @@ enum class LibraryWatchedFilter {
 data class LibraryDisplaySettingsUiState(
     val layoutMode: LibraryLayoutMode = LibraryLayoutMode.HORIZONTAL,
     val sortOption: LibrarySortOption = LibrarySortOption.DEFAULT,
+    val homePins: Set<String> = emptySet(),
     val selectedSectionKey: String? = null,
     val selectedType: String? = null,
 )
@@ -83,6 +84,14 @@ object LibraryDisplaySettingsRepository {
         ensureLoaded()
         if (_uiState.value.selectedType == type) return
         _uiState.value = _uiState.value.copy(selectedType = type)
+        persist()
+    }
+
+    fun toggleHomePin(source: LibrarySourceMode, sectionType: String) {
+        ensureLoaded()
+        val key = libraryHomePinKey(source, sectionType)
+        val pins = _uiState.value.homePins
+        _uiState.value = _uiState.value.copy(homePins = if (key in pins) pins - key else pins + key)
         persist()
     }
 
@@ -314,6 +323,7 @@ internal fun encodeLibraryDisplaySettings(state: LibraryDisplaySettingsUiState):
         StoredLibraryDisplaySettings(
             layoutMode = state.layoutMode.name,
             sortOption = state.sortOption.name,
+            homePins = state.homePins,
             selectedSectionKey = state.selectedSectionKey,
             selectedType = state.selectedType,
         ),
@@ -373,6 +383,7 @@ internal val LibrarySourceMode.isRemoteTrackingSource: Boolean
 private data class StoredLibraryDisplaySettings(
     @SerialName("layout_mode") val layoutMode: String = LibraryLayoutMode.HORIZONTAL.name,
     @SerialName("sort_option") val sortOption: String = LibrarySortOption.DEFAULT.name,
+    @SerialName("home_pins") val homePins: Set<String> = emptySet(),
     @SerialName("selected_section_key") val selectedSectionKey: String? = null,
     @SerialName("selected_type") val selectedType: String? = null,
 )

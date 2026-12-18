@@ -29,16 +29,25 @@ internal val PlayerScreenRuntime.visibleAddonSubtitles: List<AddonSubtitle>
             subtitles = addonSubtitles,
             settings = playerSettingsUiState,
         )
-        val selectedId = selectedAddonSubtitleId ?: return filtered
-        if (filtered.any { it.matchesSelection(selectedId) }) return filtered
-        val selectedSub = addonSubtitles.findSelectedAddon(selectedId) ?: return filtered
-        return listOf(selectedSub) + filtered
+        val selectedId = selectedAddonSubtitleId
+        val withSelected = when {
+            selectedId == null -> filtered
+            filtered.any { it.matchesSelection(selectedId) } -> filtered
+            else -> addonSubtitles.findSelectedAddon(selectedId)
+                ?.let { selectedSub -> listOf(selectedSub) + filtered }
+                ?: filtered
+        }
+        // Cinemana/CEE subtitles are always pinned to the beginning of the
+        // list; pinning is display order only and does not make them the
+        // automatic choice for external sources (see SubtitleSourceOrdering).
+        return orderAddonSubtitlesForDisplay(withSelected)
     }
 
 internal val PlayerScreenRuntime.selectedAddonSubtitle: AddonSubtitle?
     get() {
         val selectedId = selectedAddonSubtitleId ?: return null
-        return addonSubtitles.findSelectedAddon(selectedId)
+        return (addonSubtitles + listOfNotNull(currentGeminiSubtitle, currentGeminiEmbeddedSubtitle))
+            .findSelectedAddon(selectedId)
             ?: visibleAddonSubtitles.findSelectedAddon(selectedId)
     }
 
@@ -220,6 +229,38 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
         )
     }
+    // Source-matched bundled subtitle always auto-selects (basic and
+    // Enhanced selector styles alike): a CEE video picks the CEE subtitle, a
+    // Cinemana video picks the Cinemana subtitle, preserving language tiers.
+    // This runs even when the preferred-subtitle setting is None, which
+    // previously left bundled sources with no subtitle selected.
+    if (!subtitleStyle.useForcedSubtitles && isBundledSubtitleSource(activeProviderAddonId)) {
+        val sourceMatch = sourceMatchedBundledSubtitle(
+            subtitles = addonSubtitles,
+            sourceProviderAddonId = activeProviderAddonId,
+            targets = bundledSourceSubtitleTargets(
+                preferredTargets = preferredSubtitleTargets,
+                deviceLanguages = DeviceLanguagePreferences.preferredLanguageCodes(),
+            ),
+        )
+        if (sourceMatch != null) {
+            if (selectedAddonSubtitleId != sourceMatch.selectionKey) {
+                selectedAddonSubtitleId = sourceMatch.selectionKey
+                selectedSubtitleIndex = -1
+                useCustomSubtitles = true
+                if (!maybeAutoSyncPreferredSubtitleAtStart(sourceMatch)) { // AutoSync hook
+                    playerController?.setSubtitleUri(sourceMatch.url)
+                }
+            }
+            preferredSubtitleSelectionApplied = true
+            return
+        }
+        if (isLoadingAddonSubtitles) {
+            // Bundled subtitle may still be arriving; do not settle on none
+            // or on a lower-tier choice yet.
+            return
+        }
+    }
     if (preferredSubtitleSelectionApplied) {
         // Addon subtitles can arrive after the first pass settled on a lower-ranked language or on none;
         // run the selection again when one ranks higher than the current choice.
@@ -236,12 +277,37 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             else -> null
         }
         val currentRank = targetRank(currentSelectedLang)
-        val bestAddonRank = addonSubtitles
+        // Provider-aware score: language tier first, then the source-aware
+        // provider order; for a non-bundled source the pinned Cinemana/CEE
+        // subtitles score as a last resort after every language tier, so a
+        // later external subtitle can still replace them (and vice versa
+        // never downgrades an external/embedded choice to a bundled one).
+        val tierOrder = autoSubtitleTierOrder(activeProviderAddonId)
+        val bundledSource = normalizeSubtitleProviderAddonId(activeProviderAddonId) in
+            setOf(CINEMANA_SUBTITLE_ADDON_ID, CEE_SUBTITLE_ADDON_ID)
+        fun addonScore(subtitle: AddonSubtitle): Int {
+            val rank = targetRank(subtitle.language)
+            if (rank == Int.MAX_VALUE) return Int.MAX_VALUE
+            val lastResort = if (!bundledSource &&
+                subtitle.providerTier != SubtitleProviderTier.EXTERNAL
+            ) {
+                1_000
+            } else {
+                0
+            }
+            return lastResort + rank * 10 + tierOrder.indexOf(subtitle.providerTier)
+        }
+        val currentScore = when {
+            selectedAddonSubtitle != null -> addonScore(selectedAddonSubtitle!!)
+            currentRank == Int.MAX_VALUE -> Int.MAX_VALUE
+            else -> currentRank * 10 - 1 // embedded wins inside its language tier
+        }
+        val bestAddonScore = addonSubtitles
             .filter { !subtitleStyle.useForcedSubtitles || !addonSubtitleIsForced(it) }
-            .minOfOrNull { targetRank(it.language) } ?: Int.MAX_VALUE
-        if (bestAddonRank >= currentRank) return
+            .minOfOrNull { addonScore(it) } ?: Int.MAX_VALUE
+        if (bestAddonScore >= currentScore) return
         // Wait for the full addon list unless it already holds a primary-language subtitle.
-        if (isLoadingAddonSubtitles && bestAddonRank > 0) return
+        if (isLoadingAddonSubtitles && bestAddonScore > 9) return
     }
 
     val selectedAudioTrack = audioTracks.firstOrNull { track -> track.index == selectedAudioIndex }
@@ -284,9 +350,18 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             return
         }
         if (matchedTargetPosition > 0 && !isLoadingAddonSubtitles) {
-            val primaryAddonMatch = addonSubtitles.firstOrNull { subtitle ->
-                SubtitleLanguageMatching.matchesLanguageCode(subtitle.language, selectionPlan.targets.first())
-            }
+            // Language-tier + source-aware provider policy: a primary
+            // external add-on subtitle beats this secondary embedded track,
+            // but a pinned bundled subtitle is only a last resort and does
+            // not (see SubtitleSourceOrdering).
+            val primaryAddonMatch = (resolveAutoSubtitleChoice(
+                embeddedTracks = subtitleTracks,
+                addonSubtitles = visibleAddonSubtitles,
+                sourceProviderAddonId = activeProviderAddonId,
+                targets = selectionPlan.targets,
+                forcedOnly = selectionPlan.mode == SubtitleAutoSelectionMode.FORCED_ONLY,
+                selectedAudioTrack = selectedAudioTrack,
+            ) as? AutoSubtitleChoice.Addon)?.subtitle
             if (primaryAddonMatch != null) {
                 preferredSubtitleSelectionApplied = true
                 selectedAddonSubtitleId = primaryAddonMatch.selectionKey
@@ -323,11 +398,13 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             return
         }
         val forcedAddonMatch = if (selectedAudioTrack != null) {
-            addonSubtitles.firstOrNull { subtitle ->
-                addonSubtitleIsForced(subtitle) &&
-                    addonSubtitleMatchesLanguage(subtitle, requiredForcedTarget) &&
-                    addonSubtitleMatchesSelectedAudioLanguage(subtitle, selectedAudioTrack)
-            }
+            selectAutoAddonSubtitle(
+                subtitles = visibleAddonSubtitles,
+                sourceProviderAddonId = activeProviderAddonId,
+                targets = listOf(requiredForcedTarget),
+                forcedOnly = true,
+                selectedAudioTrack = selectedAudioTrack,
+            )
         } else {
             null
         }
@@ -364,11 +441,16 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
     if (!hasScannedTextTracksOnce) return
     if (playbackSnapshot.isLoading) return
 
-    val addonMatch = if (isLoadingAddonSubtitles) null else selectionPlan.targets.firstNotNullOfOrNull { target ->
-        addonSubtitles.firstOrNull { subtitle ->
-            (!subtitleStyle.useForcedSubtitles || !addonSubtitleIsForced(subtitle)) &&
-                SubtitleLanguageMatching.matchesLanguageCode(subtitle.language, target)
-        }
+    val addonMatch = if (isLoadingAddonSubtitles) {
+        null
+    } else {
+        selectAutoAddonSubtitle(
+            subtitles = visibleAddonSubtitles,
+            sourceProviderAddonId = activeProviderAddonId,
+            targets = selectionPlan.targets,
+            forcedOnly = false,
+            selectedAudioTrack = selectedAudioTrack,
+        )
     }
     if (addonMatch != null) {
         preferredSubtitleSelectionApplied = true
@@ -394,3 +476,16 @@ private fun PlayerScreenRuntime.disableAutomaticSubtitleSelection() {
     selectedAddonSubtitleId = null
     useCustomSubtitles = false
 }
+
+internal val PlayerScreenRuntime.isLiveTv: Boolean
+    get() = contentType.equals("live-tv", ignoreCase = true) ||
+        contentType.equals("livetv", ignoreCase = true) ||
+        parentMetaType.equals("live-tv", ignoreCase = true) ||
+        parentMetaType.equals("livetv", ignoreCase = true)
+
+
+internal val PlayerScreenRuntime.currentGeminiSubtitle: AddonSubtitle?
+    get() = geminiSubtitle?.takeIf { it.first == activeVideoId }?.second
+
+internal val PlayerScreenRuntime.currentGeminiEmbeddedSubtitle: AddonSubtitle?
+    get() = geminiEmbeddedSubtitle?.takeIf { it.first == activeVideoId }?.second

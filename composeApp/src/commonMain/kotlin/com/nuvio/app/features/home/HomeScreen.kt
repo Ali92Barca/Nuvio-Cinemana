@@ -11,9 +11,12 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +62,11 @@ import com.nuvio.app.features.home.components.HomeContinueWatchingSection
 import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import com.nuvio.app.features.home.components.HomeHeroReservedSpace
 import com.nuvio.app.features.home.components.HomeHeroSection
+import com.nuvio.app.features.home.components.HomeSmartShelfComposerSection
+import com.nuvio.app.features.library.pinnedLibraryHomeRows
+import com.nuvio.app.features.library.LibraryRepository
+import com.nuvio.app.features.library.toLibraryItem
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsRepository
 import com.nuvio.app.features.home.components.HomeSkeletonHero
 import com.nuvio.app.features.home.components.HomeSkeletonRow
 import com.nuvio.app.features.home.components.HomeContinueWatchingSectionBottomPadding
@@ -97,6 +105,7 @@ import com.nuvio.app.features.watchprogress.buildContinueWatchingEpisodeSubtitle
 import com.nuvio.app.features.watchprogress.continueWatchingEntries
 import com.nuvio.app.features.watchprogress.toContinueWatchingItem
 import com.nuvio.app.features.watchprogress.toUpNextContinueWatchingItem
+import com.nuvio.app.features.watchprogress.verifiedPlaybackCoordinate
 import com.nuvio.app.core.ui.DisintegrationRequest
 import com.nuvio.app.core.poster.withCustomPosterUrls
 import com.nuvio.app.features.watching.application.WatchingState
@@ -134,6 +143,7 @@ fun HomeScreen(
     onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     onPosterClick: ((MetaPreview) -> Unit)? = null,
     onPosterLongClick: ((MetaPreview) -> Unit)? = null,
+    onFriendListPosterLongClick: ((MetaPreview, () -> Unit) -> Unit)? = null,
     onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
     onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
     continueWatchingDisintegrationRequest: DisintegrationRequest<String>? = null,
@@ -161,6 +171,15 @@ fun HomeScreen(
         HomeCatalogSettingsRepository.snapshot()
         HomeCatalogSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
+    val nuvioEnhancedSettings by remember {
+        NuvioEnhancedSettingsRepository.ensureLoaded()
+        NuvioEnhancedSettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val libraryUiState by remember {
+        LibraryRepository.ensureLoaded()
+        LibraryRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
     val homeListState = rememberLazyListState()
     val continueWatchingListState = rememberLazyListState()
     val upcomingListState = rememberLazyListState()
@@ -177,6 +196,10 @@ fun HomeScreen(
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
     val watchProgressUiState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
     val effectiveWatchProgressSource = watchProgressUiState.source
+    val libraryHomeDisplaySettings by remember {
+        com.nuvio.app.features.library.LibraryDisplaySettingsRepository.ensureLoaded()
+        com.nuvio.app.features.library.LibraryDisplaySettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
     val cloudLibraryUiState by CloudLibraryRepository.uiState.collectAsStateWithLifecycle()
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
     val trackingSettingsUiState by remember {
@@ -314,8 +337,17 @@ fun HomeScreen(
         }.toMap()
     }
 
-    val visibleContinueWatchingEntries = remember(effectiveWatchProgressEntries) {
-        effectiveWatchProgressEntries.continueWatchingEntries(limit = HomeContinueWatchingMaxRecentProgressItems)
+    val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
+    val activeProfileId = profileState.activeProfile?.profileIndex ?: 1
+    val seriesRouteRevision by com.nuvio.app.features.watchprogress.VerifiedSeriesRoutes.revision.collectAsStateWithLifecycle()
+    val visibleContinueWatchingEntries by key(activeProfileId, effectiveWatchProgressSource) {
+        produceState(
+            emptyList<WatchProgressEntry>(), effectiveWatchProgressEntries, seriesRouteRevision,
+        ) {
+            value = withContext(Dispatchers.Default) {
+                effectiveWatchProgressEntries.continueWatchingEntries(limit = HomeContinueWatchingMaxRecentProgressItems)
+            }
+        }
     }
 
     val watchProgressSeedKey = remember(watchProgressUiState.entries) {
@@ -333,7 +365,7 @@ fun HomeScreen(
 
     val latestCompletedAtBySeries = remember(allNextUpSeedCandidates) {
         allNextUpSeedCandidates
-            .groupBy { candidate -> candidate.content.id }
+            .groupBy { candidate -> verifiedPlaybackCoordinate(candidate.content.id, null, null).id }
             .mapValues { (_, candidates) -> candidates.maxOfOrNull { candidate -> candidate.markedAtEpochMs } ?: Long.MIN_VALUE }
     }
 
@@ -344,21 +376,21 @@ fun HomeScreen(
             .filter { entry ->
                 shouldTreatAsActiveInProgressForNextUpSuppression(
                     progress = entry,
-                    latestCompletedAt = latestCompletedAtBySeries[entry.parentMetaId],
+                    latestCompletedAt = latestCompletedAtBySeries[verifiedPlaybackCoordinate(entry.parentMetaId, null, null).id],
                 )
             }
-            .map { entry -> entry.parentMetaId }
+            .map { entry -> verifiedPlaybackCoordinate(entry.parentMetaId, null, null).id }
             .filter(String::isNotBlank)
             .toSet()
     }
 
     val completedSeriesCandidates = remember(recentNextUpSeedCandidates, nextUpSuppressedSeriesIds) {
-        recentNextUpSeedCandidates.filter { candidate ->
-            candidate.content.id !in nextUpSuppressedSeriesIds
-        }
+        recentNextUpSeedCandidates
+            .filter { candidate ->
+                verifiedPlaybackCoordinate(candidate.content.id, null, null).id !in nextUpSuppressedSeriesIds
+            }
+            .distinctBy { candidate -> verifiedPlaybackCoordinate(candidate.content.id, null, null).id }
     }
-    val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
-    val activeProfileId = profileState.activeProfile?.profileIndex ?: 1
     val cwCacheGeneration by ContinueWatchingEnrichmentCache.generation.collectAsStateWithLifecycle()
     var hasUserScrolledContinueWatching by remember(activeProfileId) { mutableStateOf(false) }
     var hasUserScrolledUpcoming by remember(activeProfileId) { mutableStateOf(false) }
@@ -1034,6 +1066,25 @@ fun HomeScreen(
             item.isCollection && collectionsMap[item.key] != null
         }
     }
+    val smartShelvesEnabled = nuvioEnhancedSettings.enhancedHomeFeaturesEnabled &&
+        nuvioEnhancedSettings.smartShelvesEnabled &&
+        !nuvioEnhancedSettings.quietHomeModeEnabled
+    val smartShelves = remember(
+        smartShelvesEnabled,
+        continueWatchingItems,
+        libraryUiState.items,
+        homeUiState.sections,
+    ) {
+        if (!smartShelvesEnabled) {
+            emptyList()
+        } else {
+            buildHomeSmartShelves(
+                continueWatchingItems = continueWatchingItems,
+                libraryItems = libraryUiState.items,
+                catalogSections = homeUiState.sections,
+            )
+        }
+    }
     val hasRenderableHomeRows = homeUiState.sections.isNotEmpty() || hasRenderableCollectionRows
     val showHeroSlot = shouldShowHomeHeroSlot(
         heroEnabled = homeSettingsUiState.heroEnabled,
@@ -1137,7 +1188,39 @@ fun HomeScreen(
                                 showImdbRating = homeHeroState.showImdbRating,
                                 showMdbListRatings = homeHeroState.showMdbListRatings,
                                 ratingOrder = homeHeroState.ratingOrder,
+                                heroDisplayMode = nuvioEnhancedSettings.heroDisplayMode,
+                                heroArtworkSource = nuvioEnhancedSettings.heroArtworkSource,
+                                posterArtHeroEnabled = nuvioEnhancedSettings.posterArtHeroEnabled,
+                                streamingShowcaseHeroEnabled = nuvioEnhancedSettings.streamingShowcaseHeroEnabled,
+                                streamingShowcaseVideoPreviewEnabled =
+                                    nuvioEnhancedSettings.streamingShowcaseVideoPreviewEnabled,
+                                streamingShowcaseVideoPreviewSoundEnabled =
+                                    nuvioEnhancedSettings.streamingShowcaseVideoPreviewSoundEnabled,
+                                compactMetadata = nuvioEnhancedSettings.compactHeroMetadata,
+                                showRatings = nuvioEnhancedSettings.showHeroRatings,
+                                ratingsAboveMetadata = nuvioEnhancedSettings.ratingsAboveMetadata,
+                                showOverview = nuvioEnhancedSettings.streamingShowcaseHeroEnabled ||
+                                    (
+                                        nuvioEnhancedSettings.showHeroOverview &&
+                                            !nuvioEnhancedSettings.quietHomeModeEnabled
+                                        ),
+                                showDetailsButton = nuvioEnhancedSettings.showHeroDetailsButton,
+                                originalNuvioHeroBannerEnabled =
+                                    nuvioEnhancedSettings.originalNuvioHeroBannerEnabled,
                                 onItemClick = onPosterClick,
+                                onPlayClick = onPosterClick,
+                                onSaveClick = { item ->
+                                    coroutineScope.launch { LibraryRepository.toggleSaved(item.toLibraryItem(savedAtEpochMs = 0L)) }
+                                },
+                                onStreamingShowcaseVideoPreviewSoundChange = { enabled ->
+                                    NuvioEnhancedSettingsRepository
+                                        .setStreamingShowcaseVideoPreviewSoundEnabled(enabled)
+                                },
+                                isSaved = { item ->
+                                    libraryUiState.items.any { saved ->
+                                        saved.id == item.id && saved.type == item.type
+                                    } || LibraryRepository.isSaved(item.id, item.type)
+                                },
                             )
 
                             else -> HomeHeroReservedSpace(
@@ -1164,6 +1247,7 @@ fun HomeScreen(
                         onItemClick = onContinueWatchingClick,
                         onItemLongPress = onContinueWatchingLongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
+                        showReadyBadge = nuvioEnhancedSettings.showContinueWatchingReadyBadge,
                     )
                     items(
                         count = 3,
@@ -1189,6 +1273,7 @@ fun HomeScreen(
                         onItemClick = onContinueWatchingClick,
                         onItemLongPress = onContinueWatchingLongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
+                        showReadyBadge = nuvioEnhancedSettings.showContinueWatchingReadyBadge,
                     )
                     item(key = "home_empty", contentType = "empty") {
                         when {
@@ -1229,7 +1314,7 @@ fun HomeScreen(
 
                 homeUiState.sections.isEmpty() && homeUiState.heroItems.isEmpty() &&
                     (!continueWatchingPreferences.isVisible || !hasContinueWatchingRows) &&
-                    !hasRenderableCollectionRows -> {
+                    !hasRenderableCollectionRows && smartShelves.isEmpty() -> {
                     item(key = "home_empty", contentType = "empty") {
                         val loadFailed = !homeUiState.errorMessage.isNullOrBlank()
                         if (networkStatusUiState.isOfflineLike && loadFailed) {
@@ -1280,7 +1365,41 @@ fun HomeScreen(
                         onItemClick = onContinueWatchingClick,
                         onItemLongPress = onContinueWatchingLongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
+                        showReadyBadge = nuvioEnhancedSettings.showContinueWatchingReadyBadge,
                     )
+
+                    if (animateCollectionGifs) {
+                    item(key = "home-trakt-friends") {
+                        androidx.compose.runtime.key(activeProfileId) { HomeTraktFriends(activeProfileId, homeSectionPadding, onPosterClick, onPosterLongClick, onFriendListPosterLongClick) }
+                    }
+                }
+
+                pinnedLibraryHomeRows(
+                    source = libraryUiState.sourceMode,
+                    sections = libraryUiState.sections,
+                    padding = homeSectionPadding,
+                    settings = libraryHomeDisplaySettings,
+                    onPosterClick = onPosterClick,
+                    onPosterLongClick = onPosterLongClick,
+                    onCatalogClick = onCatalogClick,
+                )
+
+                if (animateCollectionGifs) {
+                    item(key = "home-mdblist") {
+                        com.nuvio.app.features.mdblist.MdbListHomeBrowser(activeProfileId, homeSectionPadding, onPosterClick)
+                    }
+                }
+
+                if (smartShelves.isNotEmpty()) {
+                        item(key = "home_smart_shelves", contentType = "smart_shelves") {
+                            HomeSmartShelfComposerSection(
+                                shelves = smartShelves,
+                                modifier = Modifier.padding(bottom = 12.dp),
+                                sectionPadding = homeSectionPadding,
+                                onPosterClick = onPosterClick,
+                            )
+                        }
+                    }
 
                     keyedEnabledHomeItems.forEach { keyedSettingsItem ->
                         val settingsItem = keyedSettingsItem.value
@@ -1338,6 +1457,7 @@ private fun LazyListScope.homeContinueWatchingSections(
     onItemClick: ((ContinueWatchingItem) -> Unit)?,
     onItemLongPress: ((ContinueWatchingItem) -> Unit)?,
     disintegrationRequest: DisintegrationRequest<String>?,
+    showReadyBadge: Boolean = true,
 ) {
     if (!preferences.isVisible) return
 
@@ -1356,6 +1476,7 @@ private fun LazyListScope.homeContinueWatchingSections(
                 onItemClick = onItemClick,
                 onItemLongPress = onItemLongPress,
                 disintegrationRequest = disintegrationRequest,
+                showReadyBadge = showReadyBadge,
             )
         }
     }
@@ -1376,6 +1497,7 @@ private fun LazyListScope.homeContinueWatchingSections(
                 onItemClick = onItemClick,
                 onItemLongPress = onItemLongPress,
                 disintegrationRequest = disintegrationRequest,
+                showReadyBadge = showReadyBadge,
             )
         }
     }

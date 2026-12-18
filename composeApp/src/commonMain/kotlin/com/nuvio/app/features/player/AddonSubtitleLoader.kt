@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -129,6 +130,30 @@ internal suspend fun loadAddonSubtitles(
     }.awaitAll().flatten()
 }
 
+/**
+ * Like [loadAddonSubtitles], but also reports how many requests failed
+ * (timeout, network or parse error) instead of silently returning nothing
+ * for them, so callers can tell "no subtitles" from "could not load".
+ */
+internal suspend fun loadAddonSubtitlesCountingFailures(
+    requests: List<SubtitleAddonRequest>,
+): Pair<List<AddonSubtitle>, Int> = supervisorScope {
+    val results = requests.map { request ->
+        async {
+            try {
+                val subtitles = withTimeoutOrNull(10_000L) {
+                    parseAddonSubtitles(fetchAddonResponseText(request.url), request)
+                }
+                if (subtitles == null) null else subtitles
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                null
+            }
+        }
+    }.awaitAll()
+    results.filterNotNull().flatten() to results.count { it == null }
+}
+
 private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddonRequest): List<AddonSubtitle> {
     val subtitles = Json.parseToJsonElement(response).jsonObject["subtitles"]?.jsonArray.orEmpty()
     return subtitles.mapIndexedNotNull { index, element ->
@@ -147,8 +172,10 @@ private suspend fun parseAddonSubtitles(response: String, request: SubtitleAddon
                 request.addonName,
             ),
             addonName = request.addonName,
+            addonId = request.addonId,
             label = addonProvidedId?.takeIf { it != language && it != url },
             title = obj.stringValue("label"),
+            headers = obj.subtitleHeaders(),
         )
     }
 }
@@ -164,3 +191,12 @@ private fun AddonResource.supportsSubtitleType(type: String, videoId: String): B
 
 private fun JsonObject.stringValue(name: String): String? =
     this[name]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+
+private fun JsonObject.subtitleHeaders(): Map<String, String>? {
+    val headers = this["headers"] as? JsonObject ?: return null
+    return headers.entries.mapNotNull { (key, value) ->
+        val headerValue = (value as? JsonPrimitive)
+            ?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+        if (key.isBlank() || headerValue == null) null else key.trim() to headerValue
+    }.toMap().takeIf { it.isNotEmpty() }
+}

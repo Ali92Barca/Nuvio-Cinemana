@@ -338,14 +338,10 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
             controlsVisible = !controlsVisible
             return@rememberUpdatedState
         }
-        when {
-            offset.x < layoutSize.width * PlayerLeftGestureBoundary -> {
-                handleDoubleTapSeek(PlayerSeekDirection.Backward)
-            }
-            offset.x > layoutSize.width * PlayerRightGestureBoundary -> {
-                handleDoubleTapSeek(PlayerSeekDirection.Forward)
-            }
-            else -> controlsVisible = !controlsVisible
+        // Physical sides in every UI language: left backward, right forward.
+        when (val direction = playerDoubleTapSeekDirectionForX(offset.x, layoutSize.width.toFloat())) {
+            null -> controlsVisible = !controlsVisible
+            else -> handleDoubleTapSeek(direction)
         }
     }
     return PlayerSurfaceGestureCallbacks(

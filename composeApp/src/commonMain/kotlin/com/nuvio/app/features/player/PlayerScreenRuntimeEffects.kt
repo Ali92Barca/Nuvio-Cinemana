@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.network.NetworkStatusRepository
+import com.nuvio.app.core.ui.AppSystemUiController
 import com.nuvio.app.core.ui.LocalFold
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.party.PartyRepository
@@ -487,6 +488,80 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
 private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
     val folded = LocalFold.current != null
 
+    // Enhanced status-bar preference: hidden entirely when off; when on, shown while
+    // controls are up and hidden again once playback is actively watching.
+    val statusBarVisiblePreference = nuvioEnhancedSettingsUiState.statusBarVisible
+    DisposableEffect(statusBarVisiblePreference) {
+        onDispose {
+            AppSystemUiController.setStatusBarVisible(statusBarVisiblePreference)
+        }
+    }
+    LaunchedEffect(
+        statusBarVisiblePreference,
+        controlsVisible,
+        playerControlsLocked,
+        playbackSnapshot.isPlaying,
+        playbackSnapshot.isLoading,
+        showParentalGuide,
+        errorMessage,
+    ) {
+        if (!statusBarVisiblePreference) {
+            AppSystemUiController.setStatusBarVisible(false)
+            return@LaunchedEffect
+        }
+        val isActivelyWatching = playbackSnapshot.isPlaying &&
+            !playbackSnapshot.isLoading &&
+            errorMessage == null &&
+            !showParentalGuide
+        if (!isActivelyWatching) {
+            AppSystemUiController.setStatusBarVisible(true)
+            return@LaunchedEffect
+        }
+        if (!controlsVisible || playerControlsLocked) {
+            AppSystemUiController.setStatusBarVisible(false)
+            return@LaunchedEffect
+        }
+        AppSystemUiController.setStatusBarVisible(true)
+        delay(2_000)
+        AppSystemUiController.setStatusBarVisible(false)
+    }
+
+    // HLS quality variants for the quality panel. Playback itself stays on the master
+    // playlist (Auto) until the user picks a variant; resolving never interrupts it.
+    LaunchedEffect(activeSourceUrl, activeSourceAudioUrl, activeSourceHeaders, activeStreamType, activeTorrentInfoHash) {
+        val resolvingSourceUrl = activeSourceUrl
+        if (playerQualityState.variants.any { it.playbackUrl == resolvingSourceUrl }) {
+            return@LaunchedEffect
+        }
+        val shouldInspectHls = activeTorrentInfoHash == null &&
+            activeSourceAudioUrl == null &&
+            !isLiveTv &&
+            (activeStreamType.equals("hls", ignoreCase = true) ||
+                resolvingSourceUrl.contains(".m3u8", ignoreCase = true))
+        selectedPlayerQualityId = null
+        showQualityPanel = false
+        playerQualitySourceUrl = resolvingSourceUrl.takeIf { shouldInspectHls }
+        playerQualityState = PlayerQualitySelectionState(
+            isLoading = shouldInspectHls,
+            sourceUrl = resolvingSourceUrl,
+        )
+        if (!shouldInspectHls) return@LaunchedEffect
+        val resolved = runCatching {
+            PlayerQualityResolver.resolve(
+                sourceUrl = resolvingSourceUrl,
+                requestHeaders = activeSourceHeaders,
+                forceHls = activeStreamType.equals("hls", ignoreCase = true),
+            )
+        }.getOrElse { error ->
+            PlayerQualitySelectionState(
+                sourceUrl = resolvingSourceUrl,
+                errorMessage = error.message ?: "Unable to inspect HLS quality variants.",
+            )
+        }
+        if (activeSourceUrl != resolvingSourceUrl) return@LaunchedEffect
+        playerQualityState = resolved
+    }
+
     // The engine publishes a playback snapshot every 250ms. Reading the raw snapshot here
     // would restart these effects four times per second, so the state flags and the position
     // are read through a derived state that only changes when the values really change.
@@ -779,6 +854,38 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             publishPartyPlayback(positionMs = seekPositionMs)
             skipIntervalDismissed = true
             notification?.let { NuvioToastController.show(it, AUTO_SKIP_NOTIFICATION_DURATION_MS) }
+        }
+    }
+
+    // Provider scene cuts (Cinemana/CEE مقص): resolve timings for the active
+    // source, then auto-seek past cut ranges while playing when enabled.
+    LaunchedEffect(activeSourceUrl, activeProviderName, activeProviderAddonId, activeSceneSkip) {
+        providerTimings = providerSceneTimings(
+            activeSourceUrl,
+            when (activeProviderAddonId?.removePrefix("addon:")?.substringBefore(':')) {
+                "org.nuvio.cinemana.builtin" -> "Cinemana"
+                "org.nuvio.cee" -> "Cee"
+                else -> activeProviderName
+            },
+            activeSceneSkip?.takeIf { it.first == activeSourceUrl }?.second,
+        )
+    }
+
+    LaunchedEffect(
+        activeSourceUrl, playerControllerSourceUrl, playbackSnapshot.positionMs,
+        playbackSnapshot.durationMs, playbackSnapshot.isPlaying, providerTimings,
+        playerSettingsUiState.providerSceneSkipEnabled, isScrubbingTimeline,
+    ) {
+        if (isLiveTv || !playbackSnapshot.isPlaying || isScrubbingTimeline ||
+            playerControllerSourceUrl != activeSourceUrl) return@LaunchedEffect
+        val controller = playerController ?: return@LaunchedEffect
+        val target = providerTimings?.nextSeek(
+            playbackSnapshot.positionMs, playbackSnapshot.durationMs,
+            playerSettingsUiState.providerSceneSkipEnabled,
+        ) ?: return@LaunchedEffect
+        if (playbackSnapshot.durationMs > 0L) {
+            controller.seekTo(target.coerceAtMost(playbackSnapshot.durationMs - 1))
+            scheduleProgressSyncAfterSeek()
         }
     }
 

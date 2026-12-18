@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
@@ -133,6 +134,8 @@ internal fun FoldControls(
     onStreamInfoClick: () -> Unit,
     onSubmitIntroClick: (() -> Unit)?,
     onSwitchEngineClick: (() -> Unit)?,
+    providerCutsEnabled: Boolean = false,
+    onProviderCutsClick: (() -> Unit)? = null,
     gestureController: PlayerGestureController?,
     dimmed: Boolean,
     onWake: () -> Unit,
@@ -161,6 +164,15 @@ internal fun FoldControls(
         onStreamInfoClick = onStreamInfoClick,
         onSubmitIntroClick = onSubmitIntroClick,
     ) + listOfNotNull(
+        onProviderCutsClick?.let {
+            PlayerControlAction(
+                stringResource(
+                    if (providerCutsEnabled) Res.string.provider_cuts_on else Res.string.provider_cuts_off,
+                ), it,
+                icon = Icons.Rounded.ContentCut,
+                selected = providerCutsEnabled,
+            )
+        },
         onSwitchEngineClick?.let {
             PlayerControlAction(
                 stringResource(Res.string.cd_switch_player_engine), it,
@@ -407,7 +419,21 @@ private fun NowPlayingTile(
 
 @Composable
 private fun ActionTile(action: PlayerControlAction, onClick: () -> Unit) {
-    Tile(onClick = onClick, modifier = Modifier.width(92.dp).height(76.dp)) {
+    Tile(
+        onClick = onClick,
+        modifier = Modifier.width(92.dp).height(76.dp).then(
+            if (action.selected) {
+                Modifier.border(1.dp, Color.White.copy(alpha = 0.55f), TileShape)
+            } else {
+                Modifier
+            },
+        ),
+        background = if (action.selected) {
+            SolidColor(Color.White.copy(alpha = 0.14f))
+        } else {
+            SolidColor(TileColor)
+        },
+    ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (action.painter != null) {
                 Icon(action.painter, null, tint = Color.White, modifier = Modifier.size(NuvioTokens.Icon.md))

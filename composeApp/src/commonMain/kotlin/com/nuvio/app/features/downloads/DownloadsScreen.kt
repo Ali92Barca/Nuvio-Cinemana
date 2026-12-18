@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,9 +29,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import nuvio.composeapp.generated.resources.downloads_file_unavailable
 import com.nuvio.app.core.ui.NuvioActionLabel
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
@@ -60,8 +68,17 @@ import nuvio.composeapp.generated.resources.downloads_section_downloaded
 import nuvio.composeapp.generated.resources.downloads_show_downloads
 import nuvio.composeapp.generated.resources.downloads_titles
 import nuvio.composeapp.generated.resources.downloads_watched_count
+import nuvio.composeapp.generated.resources.downloads_pending_cancelled
+import nuvio.composeapp.generated.resources.downloads_awaiting_source
+import nuvio.composeapp.generated.resources.downloads_pending_episode_count
+import nuvio.composeapp.generated.resources.downloads_pending_provider_quality
+import nuvio.composeapp.generated.resources.downloads_choose_sources
+import nuvio.composeapp.generated.resources.downloads_continue_searching
+import nuvio.composeapp.generated.resources.downloads_cancel_pending
 import nuvio.composeapp.generated.resources.episodes_season
 import nuvio.composeapp.generated.resources.episodes_specials
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -71,10 +88,11 @@ fun DownloadsScreen(
     onOpenDownload: (DownloadItem) -> Unit,
     onOpenDetails: (DownloadItem) -> Unit,
     initialShowId: String? = null,
+    isRootTab: Boolean = false,
     onNavigateToShow: ((showId: String, title: String) -> Unit)? = null,
     onBackFromShow: (() -> Unit)? = null,
 ) {
-    val uiState by remember {
+    val downloadState by remember {
         DownloadsRepository.ensureLoaded()
         DownloadsRepository.uiState
     }.collectAsStateWithLifecycle()
@@ -86,8 +104,33 @@ fun DownloadsScreen(
         WatchedRepository.ensureLoaded()
         WatchedRepository.uiState
     }.collectAsStateWithLifecycle()
-    LaunchedEffect(uiState.completedItems.size) {
+    LaunchedEffect(downloadState.completedItems.size) {
         DownloadsRepository.markCompletedSeen()
+    }
+
+    val completedFiles = remember(downloadState.items) { downloadState.completedItems }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var unavailableIds by remember(completedFiles) { mutableStateOf(emptySet<String>()) }
+    val unavailableMessage = stringResource(Res.string.downloads_file_unavailable)
+    LaunchedEffect(lifecycle, completedFiles) {
+        if (completedFiles.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                unavailableIds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    completedFiles.filter { item ->
+                        DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) == null
+                    }.mapTo(mutableSetOf()) { it.id }
+                }
+                kotlinx.coroutines.delay(2_000)
+            }
+        }
+    }
+    val uiState = remember(downloadState, unavailableIds, unavailableMessage) {
+        if (unavailableIds.isEmpty()) downloadState else downloadState.copy(
+            items = downloadState.items.map { item ->
+                if (item.id in unavailableIds) item.copy(errorMessage = unavailableMessage) else item
+            },
+        )
     }
 
     var selectedShowId by rememberSaveable(initialShowId) { mutableStateOf(initialShowId) }
@@ -97,7 +140,26 @@ fun DownloadsScreen(
     val watchStatusOf = remember(watchProgressState, watchedState) {
         { item: DownloadItem -> item.watchStatus(watchProgressState) }
     }
+    com.nuvio.app.core.ui.PlatformBackHandler(enabled = isRootTab && selectedShowId != null) { selectedShowId = null }
     val openDownloadsDirectoryFailedText = stringResource(Res.string.downloads_open_directory_failed)
+    val pendingCancelledText = stringResource(Res.string.downloads_pending_cancelled)
+    val scope = rememberCoroutineScope()
+    val pendingGroups = remember(uiState.pendingSourceSearches) {
+        uiState.activeSourceSearches.groupByShow()
+    }
+    var pendingChoiceGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    var dismissedPromptKeys by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    val pendingChoiceGroup = remember(pendingChoiceGroupId, pendingGroups) {
+        pendingGroups.firstOrNull { it.parentMetaId == pendingChoiceGroupId }
+    }
+    LaunchedEffect(pendingGroups, pendingChoiceGroupId, dismissedPromptKeys) {
+        if (pendingChoiceGroupId != null) return@LaunchedEffect
+        val group = pendingGroups.firstOrNull { group ->
+            group.searches.any { it.manualChoicePrompted } &&
+                group.parentMetaId !in dismissedPromptKeys
+        }
+        pendingChoiceGroupId = group?.parentMetaId
+    }
     val selectedShowTitle = remember(selectedShowId, uiState.items) {
         selectedShowId?.let { showId ->
             uiState.items.firstOrNull { it.isEpisode && it.parentMetaId == showId }?.title
@@ -117,13 +179,13 @@ fun DownloadsScreen(
                 } else {
                     selectedShowTitle ?: stringResource(Res.string.downloads_show_downloads)
                 },
-                onBack = {
+                onBack = if (isRootTab && selectedShowId == null) null else ({
                     if (selectedShowId != null) {
                         onBackFromShow?.invoke() ?: run { selectedShowId = null }
                     } else {
                         onBack()
                     }
-                },
+                }),
                 actions = {
                     IconButton(
                         onClick = {
@@ -145,6 +207,21 @@ fun DownloadsScreen(
         if (showId == null) {
             downloadsRootContent(
                 items = uiState.items,
+                pendingGroups = pendingGroups,
+                onOpenPending = { group -> pendingChoiceGroupId = group.parentMetaId },
+                onContinueSearching = { group ->
+                    scope.launch {
+                        kotlinx.coroutines.coroutineScope {
+                            group.searches.map { search ->
+                                async { EpisodeDownloadCoordinator.retryPending(search.id) }
+                            }.forEach { it.await() }
+                        }
+                    }
+                },
+                onCancelPending = { group ->
+                    group.searches.forEach { DownloadsRepository.removePendingSourceSearch(it.id) }
+                    NuvioToastController.show(pendingCancelledText)
+                },
                 speeds = speeds,
                 watchStatusOf = watchStatusOf,
                 onPlay = onOpenDownload,
@@ -188,17 +265,31 @@ fun DownloadsScreen(
             onDismiss = { deleteItemId = null },
         )
     }
+
+    pendingChoiceGroup?.let { group ->
+        PendingSourceChoiceSheet(
+            group = group,
+            onDismiss = {
+                pendingChoiceGroupId = null
+                dismissedPromptKeys = (dismissedPromptKeys + group.parentMetaId).distinct()
+            },
+        )
+    }
 }
 
 private fun LazyListScope.downloadsRootContent(
     items: List<DownloadItem>,
+    pendingGroups: List<PendingShowGroup> = emptyList(),
+    onOpenPending: (PendingShowGroup) -> Unit = {},
+    onContinueSearching: (PendingShowGroup) -> Unit = {},
+    onCancelPending: (PendingShowGroup) -> Unit = {},
     speeds: Map<String, Long>,
     watchStatusOf: (DownloadItem) -> DownloadWatchStatus,
     onPlay: (DownloadItem) -> Unit,
     onOpenShow: (DownloadItem) -> Unit,
     onOpenActions: (DownloadItem) -> Unit,
 ) {
-    if (items.isEmpty()) {
+    if (items.isEmpty() && pendingGroups.isEmpty()) {
         item(key = "empty") {
             DownloadsEmptyState(
                 title = stringResource(Res.string.downloads_empty_title),
@@ -211,7 +302,21 @@ private fun LazyListScope.downloadsRootContent(
     val activeItems = items.filter { it.status != DownloadStatus.Completed }
     val entries = items.downloadedEntries()
 
-    item(key = "summary") {
+    if (pendingGroups.isNotEmpty()) {
+        item(key = "pending_header") {
+            SectionHeader(title = stringResource(Res.string.downloads_awaiting_source))
+        }
+        items(items = pendingGroups, key = { "pending:${it.parentMetaId}" }) { group ->
+            PendingShowRow(
+                group = group,
+                onChooseSources = { onOpenPending(group) },
+                onContinueSearching = { onContinueSearching(group) },
+                onCancel = { onCancelPending(group) },
+            )
+        }
+    }
+
+    if (items.isNotEmpty()) item(key = "summary") {
         val titleCount = items.distinctBy { it.parentMetaId }.size
         SummaryText(
             listOf(
@@ -486,8 +591,98 @@ private fun List<DownloadItem>.downloadedEntries(): List<DownloadedEntry> {
 private fun DownloadItem.toggleTransfer() {
     when (status) {
         DownloadStatus.Downloading -> DownloadsRepository.pauseDownload(id)
+        DownloadStatus.Waiting -> DownloadsRepository.pauseDownload(id)
         DownloadStatus.Paused -> DownloadsRepository.resumeDownload(id)
         DownloadStatus.Failed -> DownloadsRepository.retryDownload(id)
-        DownloadStatus.Completed -> Unit
+        DownloadStatus.Completed -> DownloadsRepository.retryDownload(id)
     }
+}
+
+@Composable
+private fun PendingShowRow(
+    group: PendingShowGroup,
+    onChooseSources: () -> Unit,
+    onContinueSearching: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val first = group.searches.firstOrNull()
+    val episodeCountLabel = stringResource(Res.string.downloads_pending_episode_count, group.searches.size)
+    val providerQuality = first?.let {
+        stringResource(
+            Res.string.downloads_pending_provider_quality,
+            it.providerName,
+            it.qualityKey,
+        )
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = group.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = episodeCountLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            providerQuality?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PendingRowAction(
+                    label = stringResource(Res.string.downloads_choose_sources),
+                    onClick = onChooseSources,
+                )
+                PendingRowAction(
+                    label = stringResource(Res.string.downloads_continue_searching),
+                    onClick = onContinueSearching,
+                )
+                PendingRowAction(
+                    label = stringResource(Res.string.downloads_cancel_pending),
+                    color = MaterialTheme.colorScheme.error,
+                    onClick = onCancel,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingRowAction(
+    label: String,
+    onClick: () -> Unit,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = color,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+    )
 }

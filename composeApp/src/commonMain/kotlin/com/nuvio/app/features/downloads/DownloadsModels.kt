@@ -15,9 +15,75 @@ import org.jetbrains.compose.resources.getString
 @Serializable
 enum class DownloadStatus {
     Downloading,
+    Waiting,
     Paused,
     Completed,
     Failed,
+}
+
+/** How a batch of multi-episode downloads is started. */
+@Serializable
+enum class DownloadQueueMode {
+    /** Start every selected episode download immediately and concurrently. */
+    AllAtOnce,
+
+    /** Start downloads sequentially: the next one begins after the previous finishes. */
+    OneAtATime,
+}
+
+/** Preferred quality used by the automatic multi-episode source selection. */
+enum class DownloadPreferredQuality(val resolution: Int?) {
+    Best(null),
+    Q2160(2160),
+    Q1080(1080),
+    Q720(720),
+    Q480(480),
+    Q360(360),
+}
+
+@Serializable
+enum class PendingSourceSearchStatus {
+    Searching,
+    Expired,
+}
+
+/**
+ * A selected episode whose chosen provider and quality are temporarily unavailable.
+ * The source identity is deliberately persisted without signed URLs or request headers.
+ */
+@Serializable
+data class PendingEpisodeDownload(
+    val id: String,
+    val contentType: String,
+    val parentMetaId: String,
+    val parentMetaType: String,
+    val videoId: String,
+    val title: String,
+    val logo: String? = null,
+    val poster: String? = null,
+    val background: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String? = null,
+    val episodeThumbnail: String? = null,
+    val episodeOverview: String? = null,
+    val providerName: String,
+    val providerAddonId: String,
+    val providerManifestUrl: String? = null,
+    val qualityKey: String,
+    val createdAtEpochMs: Long,
+    val nextAttemptAtEpochMs: Long,
+    val expiresAtEpochMs: Long,
+    val attemptCount: Int = 0,
+    val manualChoicePrompted: Boolean = false,
+    val status: PendingSourceSearchStatus = PendingSourceSearchStatus.Searching,
+) {
+    val logicalContentKey: String
+        get() = downloadLogicalContentKey(
+            parentMetaId = parentMetaId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+        )
 }
 
 @Serializable
@@ -35,6 +101,7 @@ data class DownloadItem(
     val episodeNumber: Int? = null,
     val episodeTitle: String? = null,
     val episodeThumbnail: String? = null,
+    val episodeOverview: String? = null,
     val streamTitle: String,
     val streamSubtitle: String? = null,
     val providerName: String,
@@ -48,8 +115,11 @@ data class DownloadItem(
     val localFileUri: String? = null,
     val fileName: String,
     val status: DownloadStatus,
+    val queueMode: DownloadQueueMode = DownloadQueueMode.AllAtOnce,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long? = null,
+    val expectedBytes: Long? = null,
+    val externalSubtitles: List<StreamSubtitle> = emptyList(),
     val errorMessage: String? = null,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
@@ -81,7 +151,11 @@ data class DownloadItem(
 
 data class DownloadsUiState(
     val items: List<DownloadItem> = emptyList(),
+    val pendingSourceSearches: List<PendingEpisodeDownload> = emptyList(),
 ) {
+    val activeSourceSearches: List<PendingEpisodeDownload>
+        get() = pendingSourceSearches.filter { it.status == PendingSourceSearchStatus.Searching }
+
     val activeItems: List<DownloadItem>
         get() = items.filter { it.status != DownloadStatus.Completed }
 
@@ -124,3 +198,53 @@ internal val downloadSeriesEpisodeComparator: Comparator<DownloadItem> =
         .thenBy { it.episodeTitle?.trim().orEmpty().lowercase() }
         .thenBy { it.title.trim().lowercase() }
         .thenBy { it.id }
+
+data class PendingShowGroup(
+    val parentMetaId: String,
+    val parentMetaType: String,
+    val title: String,
+    val logo: String? = null,
+    val poster: String? = null,
+    val background: String? = null,
+    val searches: List<PendingEpisodeDownload>,
+) {
+    val contentType: String
+        get() = searches.firstOrNull()?.contentType ?: "movie"
+}
+
+fun List<PendingEpisodeDownload>.groupByShow(): List<PendingShowGroup> =
+    groupBy { it.parentMetaId }
+        .map { (showId, searches) ->
+            val first = searches.first()
+            PendingShowGroup(
+                parentMetaId = showId,
+                parentMetaType = first.parentMetaType,
+                title = first.title,
+                logo = first.logo,
+                poster = first.poster,
+                background = first.background,
+                searches = searches.sortedWith(pendingEpisodeComparator),
+            )
+        }
+        .sortedBy { it.title.lowercase() }
+
+internal val pendingEpisodeComparator: Comparator<PendingEpisodeDownload> =
+    compareBy<PendingEpisodeDownload> { it.seasonNumber ?: Int.MAX_VALUE }
+        .thenBy { it.episodeNumber ?: Int.MAX_VALUE }
+        .thenBy { it.episodeTitle?.trim().orEmpty().lowercase() }
+        .thenBy { it.title.trim().lowercase() }
+        .thenBy { it.id }
+
+internal fun downloadLogicalContentKey(
+    parentMetaId: String,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+): String {
+    val season = seasonNumber?.takeIf { it > 0 }
+    val episode = episodeNumber?.takeIf { it > 0 }
+    return if (season != null || episode != null) {
+        "${parentMetaId.trim()}|${season ?: -1}|${episode ?: -1}"
+    } else {
+        "${parentMetaId.trim()}|movie"
+    }
+}

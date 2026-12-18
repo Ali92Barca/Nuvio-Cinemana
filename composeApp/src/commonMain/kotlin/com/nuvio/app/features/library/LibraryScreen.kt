@@ -242,6 +242,7 @@ fun LibraryScreen(
             )
         }
     }
+    val enhancedContent = rememberLibraryEnhancedContent(uiState.items)
     val retryLibraryLoad: () -> Unit = {
         NetworkStatusRepository.requestRefresh(force = true)
         coroutineScope.launch {
@@ -532,6 +533,7 @@ fun LibraryScreen(
                                 modifier = libraryContentTransitionModifier()
                                     .padding(horizontal = 16.dp),
                             )
+                            LibraryHomePinControls(uiState.sourceMode, uiState.sections, displaySettings.homePins)
                         }
                         when (displaySettings.layoutMode) {
                             LibraryLayoutMode.HORIZONTAL -> librarySections(
@@ -555,6 +557,10 @@ fun LibraryScreen(
                                 onPosterLongClick = onPosterLongClick,
                             )
                         }
+                        libraryEnhancedSections(
+                            content = enhancedContent,
+                            onPosterClick = onPosterClick,
+                        )
                     }
                 }
             }

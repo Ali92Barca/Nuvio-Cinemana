@@ -18,8 +18,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 @Composable
 internal fun Modifier.clickableIncludingFlingStop(onClick: () -> Unit): Modifier {
     val latestOnClick by rememberUpdatedState(onClick)
-    return clickable(onClick = latestOnClick)
-        .pointerInput(Unit) {
+    return clickable(onClick = latestOnClick).flingStopClick(latestOnClick)
+}
+
+/**
+ * Delivers [onClick] for a tap whose down event was consumed to stop a
+ * fling, which a plain clickable/combinedClickable would never see.
+ * Compose after the normal click handling; unconsumed taps are left to it.
+ */
+@Composable
+internal fun Modifier.flingStopClick(onClick: () -> Unit): Modifier {
+    val latestOnClick by rememberUpdatedState(onClick)
+    return pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 if (!down.isConsumed) return@awaitEachGesture

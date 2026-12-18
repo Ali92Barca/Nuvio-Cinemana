@@ -5,7 +5,13 @@ import com.nuvio.app.features.p2p.buildP2pMagnetUri
 import com.nuvio.app.features.player.SubtitleRequestExtras
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.StreamSubtitle
 import kotlinx.coroutines.runBlocking
+import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +31,9 @@ object DownloadsRepository {
     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
 
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
+    private val stateLock = kotlinx.atomicfu.locks.SynchronizedObject()
+    private val subtitleRetries = mutableSetOf<String>()
+    private val subtitleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var hasLoaded = false
     private var nextDownloadOrdinal = 0L
 
@@ -34,6 +43,7 @@ object DownloadsRepository {
     }
 
     fun onProfileChanged() {
+        DownloadsExternalFolderPlatform.onProfileChanged()
         loadFromDisk()
     }
 
@@ -125,7 +135,11 @@ object DownloadsRepository {
         episodeNumber: Int?,
         episodeTitle: String?,
         episodeThumbnail: String?,
+        episodeOverview: String? = null,
         stream: StreamItem,
+        queueMode: DownloadQueueMode = DownloadQueueMode.AllAtOnce,
+        selectedExternalSubtitle: StreamSubtitle? = null,
+        subtitleSelectionMade: Boolean = false,
     ): DownloadEnqueueResult {
         ensureLoaded()
 
@@ -178,15 +192,16 @@ object DownloadsRepository {
         }
 
         val downloadId = nextDownloadId(now)
-        val fileName = buildFileName(
-            title = title,
-            seasonNumber = seasonNumber,
-            episodeNumber = episodeNumber,
-            episodeTitle = episodeTitle,
-            fallbackTitle = stream.streamLabel,
-            sourceUrl = sourceUrl,
-            sourceFileName = stream.behaviorHints.filename,
-            downloadId = downloadId,
+        val fileName = uniqueDownloadRelativePath(
+            buildDownloadRelativePath(
+                title = title,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                fallbackTitle = stream.streamLabel,
+                sourceUrl = sourceUrl,
+                sourceFileName = stream.behaviorHints.filename,
+            ),
+            currentItems.map { it.fileName },
         )
 
         val item = DownloadItem(
@@ -203,6 +218,7 @@ object DownloadsRepository {
             episodeNumber = episodeNumber,
             episodeTitle = episodeTitle,
             episodeThumbnail = episodeThumbnail,
+            episodeOverview = episodeOverview,
             streamTitle = stream.streamLabel,
             streamSubtitle = stream.streamSubtitle,
             providerName = stream.addonName,
@@ -211,26 +227,44 @@ object DownloadsRepository {
             sourceHeaders = sanitizeRequestHeaders(stream.behaviorHints.proxyHeaders?.request),
             sourceResponseHeaders = sanitizeResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
             torrentSource = torrentSource,
-            subtitleRequests = addonSubtitleRequests(
-                type = contentType,
-                videoId = videoId,
-                extras = SubtitleRequestExtras.from(stream.behaviorHints, sourceUrl),
-            ),
-            sourceSubtitles = stream.externalSubtitles,
+            // When the user already picked a subtitle in the download
+            // picker (including "without external subtitle"), do not fetch
+            // every add-on subtitle again during prepare: only the stream's
+            // own subtitles plus the picked one are saved.
+            subtitleRequests = if (subtitleSelectionMade) {
+                emptyList()
+            } else {
+                addonSubtitleRequests(
+                    type = contentType,
+                    videoId = videoId,
+                    extras = SubtitleRequestExtras.from(stream.behaviorHints, sourceUrl),
+                )
+            },
+            sourceSubtitles = (listOfNotNull(selectedExternalSubtitle) + stream.externalSubtitles)
+                .distinctBy { it.url },
             localFileUri = null,
             fileName = fileName,
-            status = DownloadStatus.Downloading,
+            status = DownloadStatus.Waiting,
+            queueMode = queueMode,
             downloadedBytes = 0L,
             totalBytes = null,
+            expectedBytes = stream.behaviorHints.videoSize?.takeIf { it > 0L },
             errorMessage = null,
             createdAtEpochMs = now,
             updatedAtEpochMs = now,
         )
 
-        currentItems.add(0, item)
+        val shouldStartNow = queueMode == DownloadQueueMode.AllAtOnce ||
+            currentItems.none { it.status == DownloadStatus.Downloading }
+        val admitted = item.copy(
+            status = if (shouldStartNow) DownloadStatus.Downloading else DownloadStatus.Waiting,
+        )
+        currentItems.add(0, admitted)
         publish(currentItems)
         persist()
-        startDownload(item)
+        if (shouldStartNow) {
+            startDownload(admitted)
+        }
 
         return if (replacedExisting) {
             DownloadEnqueueResult.Replaced
@@ -239,10 +273,126 @@ object DownloadsRepository {
         }
     }
 
+
+    fun queuePendingSourceSearch(
+        contentType: String,
+        videoId: String,
+        parentMetaId: String,
+        parentMetaType: String,
+        title: String,
+        logo: String?,
+        poster: String?,
+        background: String?,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        episodeTitle: String?,
+        episodeThumbnail: String?,
+        episodeOverview: String?,
+        providerName: String,
+        providerAddonId: String,
+        providerManifestUrl: String?,
+        qualityKey: String,
+    ): PendingEpisodeDownload {
+        ensureLoaded()
+        val now = DownloadsClock.nowEpochMs()
+        val logicalKey = downloadLogicalContentKey(parentMetaId, seasonNumber, episodeNumber)
+        val pending = PendingEpisodeDownload(
+            id = "source_${nextDownloadId(now)}",
+            contentType = contentType,
+            videoId = videoId,
+            parentMetaId = parentMetaId,
+            parentMetaType = parentMetaType,
+            title = title,
+            logo = logo,
+            poster = poster,
+            background = background,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            episodeTitle = episodeTitle,
+            episodeThumbnail = episodeThumbnail,
+            episodeOverview = episodeOverview,
+            providerName = providerName,
+            providerAddonId = providerAddonId,
+            providerManifestUrl = providerManifestUrl,
+            qualityKey = qualityKey,
+            createdAtEpochMs = now,
+            nextAttemptAtEpochMs = now + SOURCE_SEARCH_RETRY_DELAYS_MS.first(),
+            expiresAtEpochMs = now + SOURCE_SEARCH_MAX_AGE_MS,
+        )
+        val existing = _uiState.value.pendingSourceSearches
+            .filterNot { it.logicalContentKey == logicalKey }
+        publish(
+            items = _uiState.value.items,
+            pendingSourceSearches = listOf(pending) + existing,
+        )
+        persist()
+        PendingDownloadSourceSearchPlatform.schedule(pending)
+        return pending
+    }
+
+    fun pendingSourceSearch(searchId: String): PendingEpisodeDownload? {
+        ensureLoaded()
+        return _uiState.value.pendingSourceSearches.firstOrNull { it.id == searchId }
+    }
+
+    fun pendingSourceSearchesForShow(parentMetaId: String): List<PendingEpisodeDownload> {
+        ensureLoaded()
+        return _uiState.value.pendingSourceSearches.filter { it.parentMetaId == parentMetaId }
+    }
+
+    fun updatePendingSourceSearch(search: PendingEpisodeDownload) {
+        ensureLoaded()
+        val updated = _uiState.value.pendingSourceSearches.map { current ->
+            if (current.id == search.id) search else current
+        }
+        publish(items = _uiState.value.items, pendingSourceSearches = updated)
+        persist()
+        if (search.status == PendingSourceSearchStatus.Searching) {
+            PendingDownloadSourceSearchPlatform.schedule(search)
+        } else {
+            PendingDownloadSourceSearchPlatform.cancel(search.id)
+        }
+    }
+
+    fun removePendingSourceSearch(searchId: String) {
+        ensureLoaded()
+        val updated = _uiState.value.pendingSourceSearches.filterNot { it.id == searchId }
+        if (updated.size == _uiState.value.pendingSourceSearches.size) return
+        publish(items = _uiState.value.items, pendingSourceSearches = updated)
+        persist()
+        PendingDownloadSourceSearchPlatform.cancel(searchId)
+    }
+
+    fun removePendingSourceSearchForContent(logicalContentKey: String) {
+        ensureLoaded()
+        val searchId = _uiState.value.pendingSourceSearches
+            .firstOrNull { it.logicalContentKey == logicalContentKey }
+            ?.id
+            ?: return
+        removePendingSourceSearch(searchId)
+    }
+
+    fun markPendingSourceSearchPrompted(searchIds: Collection<String>) {
+        ensureLoaded()
+        val ids = searchIds.toSet()
+        if (ids.isEmpty()) return
+        val updated = _uiState.value.pendingSourceSearches.map { search ->
+            if (search.id in ids) search.copy(manualChoicePrompted = true) else search
+        }
+        publish(items = _uiState.value.items, pendingSourceSearches = updated)
+        persist()
+    }
+
+    private fun normalizeCompletedLocalFileUri(item: DownloadItem): DownloadItem {
+        if (item.status != DownloadStatus.Completed) return item
+        val resolved = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: return item
+        return if (resolved != item.localFileUri) item.copy(localFileUri = resolved) else item
+    }
+
     fun pauseDownload(downloadId: String) {
         ensureLoaded()
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
-        if (item.status != DownloadStatus.Downloading) return
+        if (item.status != DownloadStatus.Downloading && item.status != DownloadStatus.Waiting) return
 
         activeHandles.remove(downloadId)?.cancel()
         mutateItem(downloadId) { current ->
@@ -252,6 +402,7 @@ object DownloadsRepository {
                 errorMessage = null,
             )
         }
+        promoteWaitingDownload()
     }
 
     fun pauseActiveDownloads() {
@@ -275,8 +426,12 @@ object DownloadsRepository {
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
         if (item.status != DownloadStatus.Paused && item.status != DownloadStatus.Failed) return
 
+        val anyActive = _uiState.value.items.any {
+            it.id != downloadId && it.status == DownloadStatus.Downloading
+        }
+        val resumeImmediately = item.queueMode != DownloadQueueMode.OneAtATime || !anyActive
         val reset = item.copy(
-            status = DownloadStatus.Downloading,
+            status = if (resumeImmediately) DownloadStatus.Downloading else DownloadStatus.Waiting,
             errorMessage = null,
             localFileUri = null,
             updatedAtEpochMs = DownloadsClock.nowEpochMs(),
@@ -284,11 +439,42 @@ object DownloadsRepository {
 
         replaceItem(reset)
         persist()
-        startDownload(reset)
+        if (resumeImmediately) {
+            startDownload(reset)
+        }
     }
 
     fun retryDownload(downloadId: String) {
-        resumeDownload(downloadId)
+        ensureLoaded()
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId }
+        if (item?.status == DownloadStatus.Completed) {
+            // The video is already saved; retry only the subtitles that
+            // prepare could not save (manifest left incomplete).
+            if (!synchronized(stateLock) { subtitleRetries.add(downloadId) }) return
+            subtitleScope.launch {
+                try {
+                    val localUri = playableLocalFileUri(item) ?: item.localFileUri
+                    val complete = localUri != null && try {
+                        DownloadSubtitles.prepare(item, localUri)
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        false
+                    }
+                    mutateItem(downloadId) { current ->
+                        if (current.status != DownloadStatus.Completed) {
+                            current
+                        } else {
+                            current.copy(
+                                errorMessage = if (complete) null else DOWNLOAD_SUBTITLE_PARTIAL_ERROR,
+                                updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                            )
+                        }
+                    }
+                } finally {
+                    synchronized(stateLock) { subtitleRetries.remove(downloadId) }
+                }
+            }
+        } else resumeDownload(downloadId)
     }
 
     internal fun reattachBackgroundDownload(downloadId: String) {
@@ -311,6 +497,7 @@ object DownloadsRepository {
 
         publish(_uiState.value.items.filterNot { it.id == downloadId })
         persist()
+        promoteWaitingDownload()
     }
 
     private fun loadFromDisk() {
@@ -324,7 +511,17 @@ object DownloadsRepository {
         }
 
         var shouldPersistNormalized = false
-        val normalized = DownloadsCodec.decodeItems(payload)
+        val decoded = DownloadsCodec.decode(payload)
+        val now = DownloadsClock.nowEpochMs()
+        val activePendingSearches = decoded.pendingSourceSearches.filter { search ->
+            search.status == PendingSourceSearchStatus.Searching &&
+                now < search.expiresAtEpochMs &&
+                search.attemptCount < MAX_SOURCE_SEARCH_ATTEMPTS
+        }
+        if (activePendingSearches.size != decoded.pendingSourceSearches.size) {
+            shouldPersistNormalized = true
+        }
+        val normalized = decoded.items
             .map { item ->
                 val statusNormalized = DownloadsPlatformDownloader.restoreItem(item)
 
@@ -335,13 +532,20 @@ object DownloadsRepository {
                 localUriNormalized
             }
 
-        _uiState.value = DownloadsUiState(normalized)
+        _uiState.value = DownloadsUiState(
+            items = normalized,
+            pendingSourceSearches = activePendingSearches,
+        )
         notifyLiveStatusPlatform()
         if (shouldPersistNormalized) {
             persist()
         }
+        activePendingSearches.forEach { PendingDownloadSourceSearchPlatform.schedule(it) }
         normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
             .forEach(::startDownload)
+        if (normalized.none { it.status == DownloadStatus.Downloading }) {
+            promoteWaitingDownload()
+        }
     }
 
     private fun startDownload(item: DownloadItem) {
@@ -380,6 +584,26 @@ object DownloadsRepository {
                         updatedAtEpochMs = DownloadsClock.nowEpochMs(),
                     )
                 }
+                // Surface a partial subtitle failure on the completed item
+                // so the subtitle retry stays reachable; prepare itself
+                // already ran before the video transfer.
+                val completedItem = _uiState.value.items.firstOrNull { it.id == item.id }
+                if (completedItem != null && completedItem.status == DownloadStatus.Completed) {
+                    subtitleScope.launch {
+                        if (!DownloadSubtitles.isComplete(completedItem, localFileUri)) {
+                            mutateItem(item.id) { current ->
+                                if (current.status == DownloadStatus.Completed &&
+                                    current.localFileUri == localFileUri
+                                ) {
+                                    current.copy(errorMessage = DOWNLOAD_SUBTITLE_PARTIAL_ERROR)
+                                } else {
+                                    current
+                                }
+                            }
+                        }
+                    }
+                }
+                promoteWaitingDownload()
             },
             onFailure = { message ->
                 activeHandles.remove(item.id)
@@ -394,6 +618,7 @@ object DownloadsRepository {
                         )
                     }
                 }
+                promoteWaitingDownload()
             },
             onPaused = {
                 activeHandles.remove(item.id)
@@ -401,6 +626,7 @@ object DownloadsRepository {
                     if (current.status != DownloadStatus.Downloading) return@mutateItem current
                     current.copy(status = DownloadStatus.Paused, errorMessage = null)
                 }
+                promoteWaitingDownload()
             },
         )
 
@@ -431,26 +657,66 @@ object DownloadsRepository {
         publish(updated)
     }
 
-    private fun publish(items: List<DownloadItem>) {
+    private fun publish(
+        items: List<DownloadItem>,
+        pendingSourceSearches: List<PendingEpisodeDownload> = _uiState.value.pendingSourceSearches,
+    ) {
         val previousStatuses = _uiState.value.items.associate { it.id to it.status }
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
         }
         _uiState.value = DownloadsUiState(
             items = items,
+            pendingSourceSearches = pendingSourceSearches,
         )
         notifyLiveStatusPlatform()
+    }
+
+    /**
+     * In one-at-a-time mode, starts the oldest queued episode download once no other
+     * download is active. Newest items are stored at the front of the list, so the
+     * oldest queued item is the last Waiting entry.
+     */
+    private fun promoteWaitingDownload() {
+        val promoted = synchronized(stateLock) {
+            val state = _uiState.value
+            if (state.items.any { it.status == DownloadStatus.Downloading }) return@synchronized null
+            val next = state.items.asReversed().firstOrNull { it.status == DownloadStatus.Waiting }
+                ?: return@synchronized null
+            val candidate = next.copy(
+                status = DownloadStatus.Downloading,
+                updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                errorMessage = null,
+            )
+            _uiState.value = state.copy(
+                items = state.items.map { item -> if (item.id == candidate.id) candidate else item },
+            )
+            candidate
+        } ?: return
+        notifyLiveStatusPlatform()
+        persist()
+        startDownload(promoted)
     }
 
     private fun notifyLiveStatusPlatform() {
         runCatching {
             DownloadsLiveStatusPlatform.onItemsChanged(_uiState.value.items)
         }
+        val pendingToPrompt = _uiState.value.pendingSourceSearches.filter { search ->
+            search.status == PendingSourceSearchStatus.Searching && !search.manualChoicePrompted
+        }
+        if (_uiState.value.items.none { it.status == DownloadStatus.Downloading } && pendingToPrompt.isNotEmpty()) {
+            runCatching { PendingDownloadSourceSearchPlatform.notifyManualChoice(pendingToPrompt) }
+        }
     }
 
     private fun persist() {
+        val state = _uiState.value
         DownloadsStorage.savePayload(
-            DownloadsCodec.encodeItems(_uiState.value.items),
+            DownloadsCodec.encode(
+                items = state.items,
+                pendingSourceSearches = state.pendingSourceSearches,
+            ),
         )
     }
 
@@ -460,19 +726,6 @@ object DownloadsRepository {
             append(nowEpochMs.toString(36))
             append('_')
             append(nextDownloadOrdinal.toString(36))
-        }
-    }
-
-    private fun normalizeCompletedLocalFileUri(item: DownloadItem): DownloadItem {
-        if (item.status != DownloadStatus.Completed) return item
-        val resolvedUri = DownloadsPlatformDownloader.resolveLocalFileUri(
-            localFileUri = item.localFileUri,
-            destinationFileName = item.fileName,
-        ) ?: return item
-        return if (resolvedUri != item.localFileUri) {
-            item.copy(localFileUri = resolvedUri)
-        } else {
-            item
         }
     }
 
@@ -487,7 +740,17 @@ object DownloadsRepository {
 @Serializable
 private data class StoredDownloadsPayload(
     val items: List<DownloadItem> = emptyList(),
+    val pendingSourceSearches: List<PendingEpisodeDownload> = emptyList(),
 )
+
+private const val SOURCE_SEARCH_MAX_AGE_MS = 24L * 60L * 60L * 1_000L
+private val SOURCE_SEARCH_RETRY_DELAYS_MS = listOf(
+    5L * 60L * 1_000L,
+    15L * 60L * 1_000L,
+    30L * 60L * 1_000L,
+    60L * 60L * 1_000L,
+)
+private const val MAX_SOURCE_SEARCH_ATTEMPTS = 10
 
 private object DownloadsCodec {
     private val json = Json {
@@ -495,15 +758,19 @@ private object DownloadsCodec {
         encodeDefaults = true
     }
 
-    fun decodeItems(payload: String): List<DownloadItem> =
+    fun decode(payload: String): StoredDownloadsPayload =
         runCatching {
-            json.decodeFromString<StoredDownloadsPayload>(payload).items
-        }.getOrDefault(emptyList())
+            json.decodeFromString<StoredDownloadsPayload>(payload)
+        }.getOrDefault(StoredDownloadsPayload())
 
-    fun encodeItems(items: Collection<DownloadItem>): String =
+    fun encode(
+        items: Collection<DownloadItem>,
+        pendingSourceSearches: Collection<PendingEpisodeDownload>,
+    ): String =
         json.encodeToString(
             StoredDownloadsPayload(
                 items = items.toList(),
+                pendingSourceSearches = pendingSourceSearches.toList(),
             ),
         )
 }
@@ -551,57 +818,7 @@ private fun buildLogicalKey(
     "${parentMetaId.trim()}|movie"
 }
 
-private fun buildFileName(
-    title: String,
-    seasonNumber: Int?,
-    episodeNumber: Int?,
-    episodeTitle: String?,
-    fallbackTitle: String,
-    sourceUrl: String,
-    sourceFileName: String?,
-    downloadId: String,
-): String {
-    val baseTitle = if (seasonNumber != null && episodeNumber != null) {
-        buildString {
-            append(title)
-            append(" S")
-            append(seasonNumber.toString().padStart(2, '0'))
-            append('E')
-            append(episodeNumber.toString().padStart(2, '0'))
-            if (!episodeTitle.isNullOrBlank()) {
-                append(' ')
-                append(episodeTitle)
-            }
-        }
-    } else {
-        title.ifBlank { fallbackTitle }
-    }
-
-    val extension = sourceUrl.fileExtensionFromUrl()
-        ?: sourceFileName?.fileExtensionFromUrl()
-        ?: "mp4"
-    return buildString {
-        append(baseTitle.sanitizeFileName().ifBlank { "download" }.take(92))
-        append('_')
-        append(downloadId)
-        append('.')
-        append(extension)
-    }
-}
-
-private fun String.sanitizeFileName(): String =
-    trim().replace(Regex("[^A-Za-z0-9._ -]"), "_")
-
-private fun String.fileExtensionFromUrl(): String? {
-    val withoutQuery = substringBefore('?').substringBefore('#')
-    val suffix = withoutQuery.substringAfterLast('.', missingDelimiterValue = "")
-        .lowercase()
-        .trim()
-
-    return suffix.takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
-}
-
-private fun String.isSupportedDownloadUrl(): Boolean {
+internal fun String.isSupportedDownloadUrl(): Boolean {
     val normalized = trim().lowercase()
     if (normalized.startsWith("magnet:")) return false
     if (normalized.endsWith(".m3u8") || normalized.contains(".m3u8?")) return false
