@@ -14,7 +14,8 @@ import kotlinx.serialization.json.longOrNull
 /**
  * Minimal org.json-compatible surface for iOS, backed by
  * kotlinx.serialization. It covers exactly the API the Cinemana/CEE
- * providers use on Android (opt*/put/has/length/NULL/toString), so the
+ * providers use on Android (opt accessors, put, has, length, NULL,
+ * toString), so the
  * provider sources can be shared verbatim between platforms.
  * Semantics follow org.json: opt* never throws, missing/null values
  * yield the fallback, numbers coerce from strings, and JSONObject.NULL

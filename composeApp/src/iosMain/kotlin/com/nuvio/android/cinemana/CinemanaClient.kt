@@ -197,7 +197,7 @@ class CinemanaClient(
                 val season = record.optInt("season", 1).coerceAtLeast(1)
                 val episode = record.optInt("episodeNummer", 1).coerceAtLeast(1)
                 if (videoId !in found) found[videoId] = Episode(videoId, season, episode,
-                    title(record).ifBlank { "Episode $episode" }))
+                    title(record).ifBlank { "Episode $episode" })
                 val root = numericId(record.optString("rootSeries"))
                 if (root != null && root != "0" && season != baseSeason && seasons.add(season) && !visited.contains(videoId)) {
                     pending.add(videoId)
