@@ -1,0 +1,4 @@
+headers = IOPowerBridge.h
+package = com.nuvio.app.features.player.iospower
+language = C
+linkerOpts = -framework IOKit -framework CoreFoundation

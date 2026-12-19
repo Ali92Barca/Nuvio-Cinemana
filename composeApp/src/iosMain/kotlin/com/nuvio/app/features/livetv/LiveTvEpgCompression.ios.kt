@@ -9,5 +9,6 @@ internal actual fun decompressLiveTvEpgPayload(
     LiveTvEpgCompression.Plain -> LiveTvDecodedEpgPayload(payload, payload.size)
     LiveTvEpgCompression.Gzip,
     LiveTvEpgCompression.Xz,
+    LiveTvEpgCompression.Zip,
     -> error("Compressed XMLTV is not supported on iOS yet.")
 }

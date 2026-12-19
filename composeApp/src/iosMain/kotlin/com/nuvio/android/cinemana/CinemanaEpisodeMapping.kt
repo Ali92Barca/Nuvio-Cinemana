@@ -39,7 +39,7 @@ object CinemanaEpisodeMapping {
 
     /** The title identity is already resolved. Equal total counts use source order. */
     fun matchEpisodeCount(episodes: List<EpisodeRef>, seasonCounts: Map<Int, Int>): List<EpisodeRef>? {
-        val counts = seasonCounts.filterKeys { it > 0 }.toSortedMap()
+        val counts = seasonCounts.filterKeys { it > 0 }.sortedByKey()
         if (counts.isEmpty() || counts.values.any { it <= 0 } ||
             counts.values.sum() != episodes.size || episodes.isEmpty() ||
             episodes.map { it.videoId }.distinct().size != episodes.size ||
@@ -61,7 +61,7 @@ object CinemanaEpisodeMapping {
     /** Original Turkish audio, with work identity already verified: an available
      * contiguous prefix need not wait for every planned TMDB episode or its runtime. */
     fun translatedTurkishPrefix(episodes: List<EpisodeRef>, seasonCounts: Map<Int, Int>): List<EpisodeRef>? {
-        val counts = seasonCounts.filterKeys { it > 0 }.toSortedMap()
+        val counts = seasonCounts.filterKeys { it > 0 }.sortedByKey()
         if (episodes.isEmpty() || counts.isEmpty() || counts.keys.toList() != (1..counts.size).toList() ||
             counts.values.any { it <= 0 } || episodes.map { it.videoId }.distinct().size != episodes.size ||
             episodes.any { !validId(it.videoId) } || episodes.size > counts.values.sum()) return null
@@ -86,7 +86,7 @@ object CinemanaEpisodeMapping {
         episodes: List<EpisodeRef>,
         seasonCounts: Map<Int, Int>
     ): List<EpisodeRef>? {
-        val counts = seasonCounts.filterKeys { it > 0 }.toSortedMap()
+        val counts = seasonCounts.filterKeys { it > 0 }.sortedByKey()
         if (episodes.isEmpty() || counts.isEmpty() ||
             counts.keys.toList() != (1..counts.size).toList() ||
             counts.values.any { it <= 0 } ||
@@ -95,7 +95,7 @@ object CinemanaEpisodeMapping {
             episodes.map { it.season to it.episode }.distinct().size != episodes.size ||
             episodes.any { !validId(it.videoId) || it.season < 1 || it.episode < 1 }
         ) return null
-        val groups = episodes.groupBy { it.season }.toSortedMap()
+        val groups = episodes.groupBy { it.season }.sortedByKey()
         if (groups.size < 2 || groups.keys.toList() != (1..groups.size).toList()) return null
         val canonicalBoundaries = counts.values
             .runningReduce { total, count -> total + count }
@@ -125,7 +125,7 @@ object CinemanaEpisodeMapping {
     fun normalizeContinuous(episodes: List<EpisodeRef>, seasonCounts: Map<Int, Int>): List<EpisodeRef> {
         if (episodes.isEmpty()) return episodes
 
-        val counts = seasonCounts.filterKeys { it > 0 }.toSortedMap()
+        val counts = seasonCounts.filterKeys { it > 0 }.sortedByKey()
         if (counts.size < 2 ||
             counts.keys.toList() != (1..counts.size).toList() ||
             counts.values.any { it <= 0 } ||
@@ -138,7 +138,7 @@ object CinemanaEpisodeMapping {
             numbers.minOrNull() == 1 &&
             numbers.maxOrNull() == numbers.size
 
-        val sourceGroups = episodes.groupBy { it.season }.toSortedMap()
+        val sourceGroups = episodes.groupBy { it.season }.sortedByKey()
         val sourceSeasons = sourceGroups.keys.toList()
         val orderedGroups = sourceGroups.values.toList()
         val officialBoundaries = counts.values
@@ -224,6 +224,10 @@ object CinemanaEpisodeMapping {
         }.joinToString("").replace("&", " and ")
         .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
         .replace(Regex("\\s+"), " ")
+
+    /** TreeMap stand-in: same iteration order, insertion-ordered map. */
+    private fun <K : Comparable<K>, V> Map<K, V>.sortedByKey(): Map<K, V> =
+        entries.sortedBy { it.key }.associate { it.key to it.value }
 
     private fun validId(id: String) = id.isNotBlank() && id.all(Char::isDigit)
 }

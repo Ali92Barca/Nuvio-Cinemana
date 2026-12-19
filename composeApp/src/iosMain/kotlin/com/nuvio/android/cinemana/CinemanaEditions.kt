@@ -52,7 +52,12 @@ object CinemanaEditions {
         return null
     }
 
-    private fun clock(seconds: Long): String = if (seconds >= 3600)
-        "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
-        else "%d:%02d".format(seconds / 60, seconds % 60)
+    private fun clock(seconds: Long): String {
+        fun Long.pad2(): String = toString().padStart(2, '0')
+        return if (seconds >= 3600) {
+            "${seconds / 3600}:${(seconds / 60 % 60).pad2()}:${(seconds % 60).pad2()}"
+        } else {
+            "${seconds / 60}:${(seconds % 60).pad2()}"
+        }
+    }
 }

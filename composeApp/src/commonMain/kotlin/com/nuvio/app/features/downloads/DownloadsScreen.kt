@@ -36,6 +36,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.downloads_file_unavailable
 import com.nuvio.app.core.ui.NuvioActionLabel
 import com.nuvio.app.core.ui.NuvioScreen
@@ -116,12 +120,12 @@ fun DownloadsScreen(
         if (completedFiles.isEmpty()) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             while (true) {
-                unavailableIds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                unavailableIds = withContext(Dispatchers.IO) {
                     completedFiles.filter { item ->
                         DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) == null
                     }.mapTo(mutableSetOf()) { it.id }
                 }
-                kotlinx.coroutines.delay(2_000)
+                delay(2_000)
             }
         }
     }
