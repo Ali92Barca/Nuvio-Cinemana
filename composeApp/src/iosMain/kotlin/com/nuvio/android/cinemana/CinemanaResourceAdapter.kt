@@ -71,7 +71,7 @@ class CinemanaResourceAdapter(
                             client.entry(row, rowType == "series")?.let { preview(it, rowType) }
                         } else null
                         // Keep source slots so the host cursor advances past filtered rows.
-                        metas.put(meta ?: JSONObject.NULL)
+                        metas.put(meta ?: JSONObject.Null)
                     }
                     return JSONObject().put("metas", metas).toString()
                 }
@@ -95,7 +95,7 @@ class CinemanaResourceAdapter(
                         )
                     }
                     return JSONObject().put("metas", JSONArray(entries.map { preview(it, type) }))
-                        .put("nextSkip", if (entries.isEmpty()) JSONObject.NULL else skip + 30).toString()
+                        .put("nextSkip", if (entries.isEmpty()) JSONObject.Null else skip + 30).toString()
                 }
                 val entries = if (query.isNotBlank()) {
                     // ه/ة equivalence: merge spelling variants so «مناعه» and

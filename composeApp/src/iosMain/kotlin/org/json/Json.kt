@@ -14,12 +14,14 @@ import kotlinx.serialization.json.longOrNull
 /**
  * Minimal org.json-compatible surface for iOS, backed by
  * kotlinx.serialization. It covers exactly the API the Cinemana/CEE
- * providers use on Android (opt accessors, put, has, length, NULL,
+ * providers use on Android (opt accessors, put, has, length, Null,
  * toString), so the
  * provider sources can be shared verbatim between platforms.
  * Semantics follow org.json: opt* never throws, missing/null values
- * yield the fallback, numbers coerce from strings, and JSONObject.NULL
- * serializes as JSON null.
+ * yield the fallback, numbers coerce from strings, and JSONObject.Null
+ * serializes as JSON null. It is named Null, not org.json's NULL,
+ * because Kotlin/Native exports it into the generated ObjC header
+ * where NULL is a C macro and breaks header parsing (run 50478629454).
  */
 class JSONObject {
     internal val map = LinkedHashMap<String, Any?>()
@@ -37,13 +39,13 @@ class JSONObject {
     }
 
     companion object {
-        val NULL: Any = object {
+        val Null: Any = object {
             override fun toString(): String = "null"
         }
     }
 
     fun put(name: String, value: Any?): JSONObject {
-        map[name] = value ?: NULL
+        map[name] = value ?: Null
         return this
     }
 
@@ -51,7 +53,7 @@ class JSONObject {
 
     fun isNull(name: String): Boolean {
         val value = map[name]
-        return value == null || value === NULL
+        return value == null || value === Null
     }
 
     fun length(): Int = map.size
@@ -62,13 +64,13 @@ class JSONObject {
 
     fun remove(name: String): Any? = map.remove(name)
 
-    fun opt(name: String): Any? = map[name]?.takeUnless { it === NULL }
+    fun opt(name: String): Any? = map[name]?.takeUnless { it === Null }
 
     fun optString(name: String): String = optString(name, "")
 
     fun optString(name: String, fallback: String): String =
         when (val value = map[name]) {
-            null, NULL -> fallback
+            null, Null -> fallback
             is String -> value
             else -> value.toString()
         }
@@ -118,21 +120,21 @@ class JSONArray {
     }
 
     constructor(collection: Collection<*>) {
-        collection.forEach { list.add(it ?: JSONObject.NULL) }
+        collection.forEach { list.add(it ?: JSONObject.Null) }
     }
 
     constructor(array: Array<*>) {
-        array.forEach { list.add(it ?: JSONObject.NULL) }
+        array.forEach { list.add(it ?: JSONObject.Null) }
     }
 
     fun put(value: Any?): JSONArray {
-        list.add(value ?: JSONObject.NULL)
+        list.add(value ?: JSONObject.Null)
         return this
     }
 
     fun put(index: Int, value: Any?): JSONArray {
-        while (list.size <= index) list.add(JSONObject.NULL)
-        list[index] = value ?: JSONObject.NULL
+        while (list.size <= index) list.add(JSONObject.Null)
+        list[index] = value ?: JSONObject.Null
         return this
     }
 
@@ -140,16 +142,16 @@ class JSONArray {
 
     fun isNull(index: Int): Boolean {
         val value = list.getOrNull(index)
-        return value == null || value === JSONObject.NULL
+        return value == null || value === JSONObject.Null
     }
 
-    fun opt(index: Int): Any? = list.getOrNull(index)?.takeUnless { it === JSONObject.NULL }
+    fun opt(index: Int): Any? = list.getOrNull(index)?.takeUnless { it === JSONObject.Null }
 
     fun optString(index: Int): String = optString(index, "")
 
     fun optString(index: Int, fallback: String): String =
         when (val value = list.getOrNull(index)) {
-            null, JSONObject.NULL -> fallback
+            null, JSONObject.Null -> fallback
             is String -> value
             else -> value.toString()
         }
@@ -194,7 +196,7 @@ class JSONArray {
 }
 
 internal fun fromElement(element: JsonElement): Any? = when (element) {
-    is JsonNull -> JSONObject.NULL
+    is JsonNull -> JSONObject.Null
     is JsonObject -> JSONObject(element.mapValues { (_, value) -> fromElement(value) })
     is JsonArray -> JSONArray().also { array ->
         element.forEach { array.list.add(fromElement(it)) }
@@ -204,12 +206,12 @@ internal fun fromElement(element: JsonElement): Any? = when (element) {
         element.booleanOrNull != null -> element.booleanOrNull
         element.longOrNull != null -> element.longOrNull
         element.doubleOrNull != null -> element.doubleOrNull
-        else -> element.contentOrNull ?: JSONObject.NULL
+        else -> element.contentOrNull ?: JSONObject.Null
     }
 }
 
 internal fun toElement(value: Any?): JsonElement = when (value) {
-    null, JSONObject.NULL -> JsonNull
+    null, JSONObject.Null -> JsonNull
     is JSONObject -> JsonObject(value.map.mapValues { (_, entry) -> toElement(entry) })
     is JSONArray -> JsonArray(value.list.map(::toElement))
     is String -> JsonPrimitive(value)

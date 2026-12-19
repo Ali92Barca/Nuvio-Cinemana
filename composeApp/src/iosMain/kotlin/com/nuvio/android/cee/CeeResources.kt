@@ -162,7 +162,7 @@ internal class CeeResources(
             preview(item, itemType)
         }
             .distinctBy { it.getString("id") }))
-            .put("nextSkip", if (rows.length() == 0) JSONObject.NULL else (page + 1) * size)
+            .put("nextSkip", if (rows.length() == 0) JSONObject.Null else (page + 1) * size)
     }
 
     private fun preview(item: JSONObject, type: String): JSONObject? {
