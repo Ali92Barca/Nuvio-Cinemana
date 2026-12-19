@@ -5,11 +5,21 @@ import platform.Foundation.NSUserDefaults
 actual object WatchProgressStorage {
     private const val payloadKey = "watch_progress_payload"
 
-    actual fun loadSeriesRoutes(): String? = null
-    actual fun saveSeriesRoutes(payload: String) = Unit
+    // Same keys as Android: learned verified identity routes/aliases must
+    // survive restart so unified identity/progress behaves identically.
+    actual fun loadSeriesRoutes(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey("verified_series_routes")
 
-    actual fun loadMovieAliases(): String? = null
-    actual fun saveMovieAliases(payload: String) = Unit
+    actual fun saveSeriesRoutes(payload: String) {
+        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = "verified_series_routes")
+    }
+
+    actual fun loadMovieAliases(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey("verified_movie_aliases")
+
+    actual fun saveMovieAliases(payload: String) {
+        NSUserDefaults.standardUserDefaults.setObject(payload, forKey = "verified_movie_aliases")
+    }
 
     actual fun loadPayload(profileId: Int): String? =
         NSUserDefaults.standardUserDefaults.stringForKey("${payloadKey}_$profileId")
