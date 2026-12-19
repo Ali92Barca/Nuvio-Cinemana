@@ -1,12 +1,15 @@
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.CommandLineArgumentProvider
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -23,9 +26,13 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
+    // A file collection (not @InputFile) so a missing local.properties is an
+    // empty input instead of a validation failure: CI builds without the
+    // optional secret generate empty defaults, local builds load it as before.
     @get:Optional
-    @get:InputFile
-    abstract val localPropertiesFile: RegularFileProperty
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val localPropertiesFiles: ConfigurableFileCollection
 
     @get:Input
     abstract val appVersionName: Property<String>
@@ -57,7 +64,7 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
     @TaskAction
     fun generate() {
         val props = Properties()
-        localPropertiesFile.asFile.orNull?.takeIf { it.exists() }?.inputStream()?.use { props.load(it) }
+        localPropertiesFiles.files.firstOrNull { it.exists() }?.inputStream()?.use { props.load(it) }
 
         val outDir = outputDir.get().asFile
         outDir.resolve("com/nuvio/app/core/network").apply {
@@ -370,7 +377,7 @@ val displayAppVersionCode = if (isAndroidDebugBuild && mobileTestNumber != null)
 }
 val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generateRuntimeConfigs") {
     outputDir.set(generatedRuntimeConfigDir)
-    localPropertiesFile.set(rootProject.layout.projectDirectory.file("local.properties"))
+    localPropertiesFiles.from(rootProject.layout.projectDirectory.file("local.properties"))
     appVersionName.set(displayAppVersionName)
     appVersionCode.set(displayAppVersionCode)
     supabaseUrl.set(runtimeConfigValue("NUVIO_SUPABASE_URL"))
