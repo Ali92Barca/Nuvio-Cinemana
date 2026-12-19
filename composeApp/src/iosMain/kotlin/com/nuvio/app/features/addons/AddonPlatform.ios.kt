@@ -26,7 +26,10 @@ import org.jetbrains.compose.resources.getString
 import platform.Foundation.NSUserDefaults
 
 actual object AddonStorage {
-    actual fun bundledAddonUrls(): List<String> = emptyList()
+    actual fun bundledAddonUrls(): List<String> = listOf(
+        com.nuvio.android.cinemana.CinemanaProvider.MANIFEST_URL,
+        com.nuvio.android.cee.CeeResources.MANIFEST_URL,
+    )
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
 
@@ -90,6 +93,11 @@ private val addonHttpClient = HttpClient(Darwin) {
 }
 
 actual suspend fun httpGetText(url: String): String =
+    com.nuvio.android.cinemana.CinemanaProvider.handle(url)
+        ?: com.nuvio.android.cee.CeeProvider.handle(url)
+        ?: httpGetTextRemote(url)
+
+private suspend fun httpGetTextRemote(url: String): String =
     addonHttpClient
         .get(url) {
             accept(ContentType.Application.Json)
