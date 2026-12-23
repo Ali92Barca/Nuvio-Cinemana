@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +62,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -454,7 +456,85 @@ private fun TraktProviderCard(
         onSyncRequested = onSyncRequested,
         onDisconnect = { TraktAuthRepository.onDisconnectRequested() },
         modifier = modifier,
+        footerContent = { TraktCustomClientIdSection(uiState) },
     )
+}
+
+/**
+ * Optional own Trakt Client ID (Ali-approved design, mockup2 mobile panel):
+ * under the connect button inside the Trakt card. Blank = built-in ID;
+ * saved value is device-local and used for linking and sync; changing it
+ * asks for re-linking. Same composable on Android and iPhone (commonMain).
+ */
+@Composable
+private fun TraktCustomClientIdSection(uiState: TraktAuthUiState) {
+    val uriHandler = LocalUriHandler.current
+    var clientId by rememberSaveable { mutableStateOf(uiState.customClientId) }
+    var message by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(uiState.customClientId) {
+        clientId = uiState.customClientId
+    }
+    HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+    Text(
+        text = "استخدم Client ID خاص بيك (اختياري)",
+        style = MaterialTheme.typography.titleSmall,
+        color = Color.White,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Text(
+        text = "إذا ما كدرت تربط بالافتراضي، الصق الـID الخاص بيك من موقع مطوّري Trakt. " +
+            "ينحفظ بجهازك بس، وإذا تركته فارغ يشتغل الافتراضي.",
+        style = MaterialTheme.typography.bodySmall,
+        color = Color.White.copy(alpha = 0.76f),
+    )
+    SettingsSecretTextField(
+        value = clientId,
+        onValueChange = {
+            clientId = it
+            message = null
+        },
+        label = "الصق Client ID هنا…",
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            onClick = { message = TraktAuthRepository.saveCustomClientId(clientId) },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White.copy(alpha = 0.16f),
+                contentColor = Color.White,
+            ),
+        ) {
+            Text("حفظ")
+        }
+        Text(
+            text = "اصنع Client ID خاص بيك ↗",
+            style = MaterialTheme.typography.bodyMedium.copy(
+                textDecoration = TextDecoration.Underline,
+            ),
+            color = Color(0xFF6CB2F5),
+            modifier = Modifier.clickable {
+                runCatching { uriHandler.openUri("https://trakt.tv/oauth/applications") }
+            },
+        )
+    }
+    if (uiState.customClientId.isNotBlank()) {
+        Text(
+            text = "مسح والرجوع للافتراضي",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFFF28B82),
+            modifier = Modifier.clickable {
+                clientId = ""
+                message = TraktAuthRepository.saveCustomClientId("")
+            },
+        )
+    }
+    message?.let {
+        TrackingBrandMessage(text = it, isError = false)
+    }
 }
 
 @Composable
@@ -541,6 +621,7 @@ internal fun TrackingProviderCard(
     onDisconnect: () -> Unit,
     activationCode: (() -> String?)? = null,
     connectedContent: (@Composable () -> Unit)? = null,
+    footerContent: (@Composable () -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val uriHandler = LocalUriHandler.current
@@ -755,6 +836,8 @@ internal fun TrackingProviderCard(
                             }
                         }
                     }
+
+                    footerContent?.invoke()
 
                     statusMessage?.takeIf(String::isNotBlank)?.let { message ->
                         TrackingBrandMessage(text = message, isError = false)

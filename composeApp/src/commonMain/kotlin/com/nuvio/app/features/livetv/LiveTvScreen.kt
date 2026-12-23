@@ -84,6 +84,8 @@ import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioKeyboardFocusIndicator
 import com.nuvio.app.features.settings.NuvioEnhancedBackupFileBridge
+import com.nuvio.app.features.settings.NuvioEnhancedSettingsRepository
+import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.PlatformBackHandler
@@ -709,6 +711,7 @@ fun LiveTvScreen(
                 LiveTvIncomingSourceRepository.submitText(sourceUrl)
                 editingSource = false
             } else if (LiveTvRepository.load(sourceUrl).isSuccess) {
+                onLiveTvServerAdded()
                 editingSource = false
                 showingAdvancedSettings = false
                 selectedGroup = ""
@@ -724,6 +727,7 @@ fun LiveTvScreen(
                 .onSuccess { payload ->
                     scope.launch {
                         if (LiveTvRepository.loadLocalPlaylist("Selected M3U file", payload).isSuccess) {
+                            onLiveTvServerAdded()
                             editingSource = false
                             showingAdvancedSettings = false
                             sourceUrl = LiveTvRepository.uiState.value.sourceUrl
@@ -747,6 +751,7 @@ fun LiveTvScreen(
                 password = stalkerPassword,
             )
             if (LiveTvRepository.loadStalker(settings).isSuccess) {
+                onLiveTvServerAdded()
                 showingAdvancedSettings = false
                 editingSource = false
                 selectedGroup = ""
@@ -763,6 +768,7 @@ fun LiveTvScreen(
                 password = xtreamPassword,
             )
             if (LiveTvRepository.loadXtream(settings).isSuccess) {
+                onLiveTvServerAdded()
                 showingAdvancedSettings = false
                 editingSource = false
                 selectedGroup = ""
@@ -1446,7 +1452,7 @@ private fun LiveTvRecentChannelCard(
 }
 
 @Composable
-private fun LiveTvSourceCard(
+internal fun LiveTvSourceCard(
     sourceUrl: String,
     isLoading: Boolean,
     errorMessage: String?,
@@ -1547,7 +1553,7 @@ private fun LiveTvSourceCard(
 }
 
 @Composable
-private fun LiveTvStalkerSettingsCard(
+internal fun LiveTvStalkerSettingsCard(
     portalUrl: String,
     macAddress: String,
     username: String,
@@ -1665,7 +1671,7 @@ private fun LiveTvStalkerSettingsCard(
 }
 
 @Composable
-private fun LiveTvXtreamSettingsCard(
+internal fun LiveTvXtreamSettingsCard(
     serverUrl: String,
     username: String,
     password: String,
@@ -1776,7 +1782,7 @@ private fun LiveTvXtreamSettingsCard(
 }
 
 @Composable
-private fun LiveTvSourceTypeSelector(
+internal fun LiveTvSourceTypeSelector(
     selectedSourceType: LiveTvSourceType,
     onSelected: (LiveTvSourceType) -> Unit,
 ) {
@@ -2057,4 +2063,11 @@ private fun LiveTvOptionCard(
             }
         }
     }
+}
+
+
+/** Adding a Live TV server shows the Live TV button in the navigation bar. */
+internal fun onLiveTvServerAdded() {
+    NuvioEnhancedSettingsRepository.setLiveTvEnabled(true)
+    ThemeSettingsRepository.setLiveNavEnabled(true)
 }

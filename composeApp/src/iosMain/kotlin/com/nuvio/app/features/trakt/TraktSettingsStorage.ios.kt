@@ -6,6 +6,7 @@ import platform.Foundation.NSUserDefaults
 internal actual object TraktSettingsStorage {
     private const val payloadKey = "trakt_settings_payload"
     private const val pendingWatchProgressSourceKey = "pending_watch_progress_source"
+    private const val customClientIdKey = "trakt_custom_client_id"
 
     actual fun loadPayload(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
@@ -30,5 +31,17 @@ internal actual object TraktSettingsStorage {
         NSUserDefaults.standardUserDefaults.removeObjectForKey(
             ProfileScopedKey.of(pendingWatchProgressSourceKey, profileId),
         )
+    }
+
+    // Device-local only: never synced, never leaves this phone.
+    actual fun loadCustomClientId(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(customClientIdKey)
+
+    actual fun saveCustomClientId(value: String?) {
+        if (value.isNullOrBlank()) {
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(customClientIdKey)
+        } else {
+            NSUserDefaults.standardUserDefaults.setObject(value, forKey = customClientIdKey)
+        }
     }
 }

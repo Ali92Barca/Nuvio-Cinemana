@@ -8,6 +8,7 @@ internal actual object TraktSettingsStorage {
     private const val preferencesName = "nuvio_trakt_settings"
     private const val payloadKey = "trakt_settings_payload"
     private const val pendingWatchProgressSourceKey = "pending_watch_progress_source"
+    private const val customClientIdKey = "trakt_custom_client_id"
 
     private var preferences: SharedPreferences? = null
 
@@ -40,5 +41,16 @@ internal actual object TraktSettingsStorage {
             ?.edit()
             ?.remove(ProfileScopedKey.of(pendingWatchProgressSourceKey, profileId))
             ?.apply()
+    }
+
+    // Device-local only: never synced, never leaves this phone.
+    actual fun loadCustomClientId(): String? =
+        preferences?.getString(customClientIdKey, null)
+
+    actual fun saveCustomClientId(value: String?) {
+        val editor = preferences?.edit() ?: return
+        if (value.isNullOrBlank()) editor.remove(customClientIdKey)
+        else editor.putString(customClientIdKey, value)
+        editor.apply()
     }
 }

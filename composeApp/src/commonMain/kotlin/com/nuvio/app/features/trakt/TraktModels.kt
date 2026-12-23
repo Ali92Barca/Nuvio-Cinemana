@@ -33,6 +33,7 @@ data class TraktAuthUiState(
     val pendingAuthorizationStartedAtMillis: Long? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
+    val customClientId: String = "",
 )
 
 enum class TraktBrandAsset {

@@ -6,4 +6,6 @@ internal expect object TraktSettingsStorage {
     fun loadPendingWatchProgressSourcePayload(profileId: Int): String?
     fun savePendingWatchProgressSourcePayload(profileId: Int, payload: String)
     fun clearPendingWatchProgressSourcePayload(profileId: Int)
+    fun loadCustomClientId(): String?
+    fun saveCustomClientId(value: String?)
 }

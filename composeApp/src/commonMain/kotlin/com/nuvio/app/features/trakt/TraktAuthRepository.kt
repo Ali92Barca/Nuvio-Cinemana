@@ -69,7 +69,7 @@ object TraktAuthRepository : TrackingAuthProvider {
         publish(isLoading = true, statusMessage = "جاري طلب رمز تفعيل Trakt…", errorMessage = null)
         deviceJob = scope.launch {
             try {
-                val flow = TraktDeviceFlow(TraktConfig.CLIENT_ID, { path, body ->
+                val flow = TraktDeviceFlow(effectiveClientId(), { path, body ->
                     val reply = httpRequestRaw(method = "POST", url = "$BASE_URL$path", body = body,
                         headers = mapOf("Accept" to "application/json", "Content-Type" to "application/json"))
                     DeviceReply(reply.status, reply.body)
@@ -174,7 +174,57 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     fun hasRequiredCredentials(): Boolean =
-        TraktConfig.CLIENT_ID.isNotBlank()
+        effectiveClientId().isNotBlank()
+
+    /** Optional user-supplied Trakt Client ID, stored on this device only. */
+    fun customClientId(): String =
+        TraktSettingsStorage.loadCustomClientId().orEmpty().trim()
+
+    /** Custom ID when set, otherwise the built-in one. Never the official app's ID. */
+    fun effectiveClientId(): String =
+        customClientId().ifBlank { TraktConfig.CLIENT_ID }
+
+    /**
+     * Saves (or clears, when blank) the custom Client ID. Changing it while
+     * connected drops the local session, because tokens belong to the old
+     * client; the user re-links with the new ID. Returns an Arabic message
+     * describing what happened, for the settings card to show.
+     */
+    fun saveCustomClientId(value: String): String {
+        ensureLoaded()
+        val cleaned = value.trim()
+        val previous = customClientId()
+        if (cleaned == previous) {
+            return if (cleaned.isBlank()) {
+                "ما تغيّر شي، الربط بعده على الـClient ID الافتراضي."
+            } else {
+                "هذا الـClient ID محفوظ أصلاً."
+            }
+        }
+        TraktSettingsStorage.saveCustomClientId(cleaned.takeIf(String::isNotBlank))
+        val wasConnected = authState.isAuthenticated
+        if (wasConnected || deviceSession != null) {
+            cancelDeviceLogin()
+            authState = TraktAuthState()
+            persist(currentProfileId)
+            scope.launch {
+                TraktSyncRepository.clearCurrentProfile()
+                TraktLibraryRepository.clearCurrentProfile()
+            }
+        }
+        val message = when {
+            cleaned.isBlank() && wasConnected ->
+                "تم المسح والرجوع للـClient ID الافتراضي. أعد ربط حساب Trakt حتى يكمل الربط."
+            cleaned.isBlank() ->
+                "تم المسح والرجوع للـClient ID الافتراضي."
+            wasConnected ->
+                "تم حفظ Client ID الخاص بيك. أعد ربط حساب Trakt حتى يشتغل بالـID الجديد."
+            else ->
+                "تم حفظ Client ID الخاص بيك. هسه اربط حساب Trakt وراح يستخدمه."
+        }
+        publish(isLoading = false, statusMessage = message, errorMessage = null)
+        return message
+    }
 
     fun onConnectRequested(profileId: Int = ProfileRepository.activeProfileId): String? {
         ensureLoaded(profileId)
@@ -246,7 +296,7 @@ object TraktAuthRepository : TrackingAuthProvider {
 
         return mapOf(
             "trakt-api-version" to API_VERSION,
-            "trakt-api-key" to TraktConfig.CLIENT_ID,
+            "trakt-api-key" to effectiveClientId(),
             "Authorization" to "Bearer $accessToken",
         )
     }
@@ -348,8 +398,8 @@ object TraktAuthRepository : TrackingAuthProvider {
         val body = json.encodeToString(
             TraktAuthorizationCodeRequest(
                 code = code,
-                clientId = TraktConfig.CLIENT_ID,
-                clientSecret = TraktConfig.CLIENT_SECRET,
+                clientId = effectiveClientId(),
+                clientSecret = if (customClientId().isBlank()) TraktConfig.CLIENT_SECRET else "",
                 redirectUri = TraktConfig.REDIRECT_URI,
             ),
         )
@@ -411,7 +461,7 @@ object TraktAuthRepository : TrackingAuthProvider {
             val body = json.encodeToString(
                 TraktRevokeRequest(
                     token = token,
-                    clientId = TraktConfig.CLIENT_ID,
+                    clientId = effectiveClientId(),
                 ),
             )
             runCatching {
@@ -449,7 +499,7 @@ object TraktAuthRepository : TrackingAuthProvider {
         val body = json.encodeToString(
             TraktRefreshTokenRequest(
                 refreshToken = refreshToken,
-                clientId = TraktConfig.CLIENT_ID,
+                clientId = effectiveClientId(),
             ),
         )
 
@@ -567,6 +617,7 @@ object TraktAuthRepository : TrackingAuthProvider {
             pendingAuthorizationStartedAtMillis = authState.pendingAuthorizationStartedAtMillis,
             statusMessage = statusMessage,
             errorMessage = errorMessage,
+            customClientId = customClientId(),
         )
     }
 
@@ -576,7 +627,7 @@ object TraktAuthRepository : TrackingAuthProvider {
 
     private fun buildAuthorizationUrl(state: String): String {
         val responseType = "code"
-        val encodedClientId = TraktConfig.CLIENT_ID.encodeURLParameter()
+        val encodedClientId = effectiveClientId().encodeURLParameter()
         val encodedRedirectUri = TraktConfig.REDIRECT_URI.encodeURLParameter()
         val encodedState = state.encodeURLParameter()
         return "$AUTHORIZE_URL?response_type=$responseType&client_id=$encodedClientId&redirect_uri=$encodedRedirectUri&state=$encodedState"

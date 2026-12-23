@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -65,6 +66,17 @@ internal fun LazyListScope.settingsRootContent(
                                 onClick = onWatchPartyClick,
                             )
                         }
+                        // Live TV settings between Watch Party and Appearance
+                        // (Ali, 2026-12-23): servers/sources inside; adding a
+                        // server shows the Live TV navigation-bar button.
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsNavigationRow(
+                            title = stringResource(SettingsPage.LiveTv.titleRes),
+                            description = stringResource(Res.string.nuvio_enhanced_live_tv_desc),
+                            icon = Icons.Rounded.Tv,
+                            isTablet = isTablet,
+                            onClick = { onPageClick(SettingsPage.LiveTv) },
+                        )
                     }
                     SettingsCategory.Look -> {
                         SettingsPageRow(
