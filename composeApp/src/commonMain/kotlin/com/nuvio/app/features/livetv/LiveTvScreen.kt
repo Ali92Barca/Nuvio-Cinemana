@@ -2068,6 +2068,5 @@ private fun LiveTvOptionCard(
 
 /** Adding a Live TV server shows the Live TV button in the navigation bar. */
 internal fun onLiveTvServerAdded() {
-    NuvioEnhancedSettingsRepository.setLiveTvEnabled(true)
     ThemeSettingsRepository.setLiveNavEnabled(true)
 }

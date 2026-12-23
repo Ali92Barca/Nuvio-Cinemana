@@ -27,8 +27,6 @@ import com.nuvio.app.isIos
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.live_tv_title
-import nuvio.composeapp.generated.resources.nuvio_enhanced_live_tv_desc
-import nuvio.composeapp.generated.resources.nuvio_enhanced_live_tv_title
 import nuvio.composeapp.generated.resources.nuvio_enhanced_nav_bar_show_live
 import nuvio.composeapp.generated.resources.nuvio_enhanced_nav_bar_tab_description
 import org.jetbrains.compose.resources.stringResource
@@ -41,24 +39,12 @@ import org.jetbrains.compose.resources.stringResource
  */
 internal fun LazyListScope.liveTvSettingsContent(isTablet: Boolean) {
     item {
-        val enhancedSettings by remember {
-            NuvioEnhancedSettingsRepository.ensureLoaded()
-            NuvioEnhancedSettingsRepository.uiState
-        }.collectAsStateWithLifecycle()
         val liveNavEnabled by ThemeSettingsRepository.liveNavEnabled.collectAsStateWithLifecycle()
         SettingsSection(
             title = stringResource(Res.string.live_tv_title),
             isTablet = isTablet,
         ) {
             SettingsGroup(isTablet = isTablet) {
-                SettingsSwitchRow(
-                    title = stringResource(Res.string.nuvio_enhanced_live_tv_title),
-                    description = stringResource(Res.string.nuvio_enhanced_live_tv_desc),
-                    checked = enhancedSettings.liveTvEnabled,
-                    isTablet = isTablet,
-                    onCheckedChange = NuvioEnhancedSettingsRepository::setLiveTvEnabled,
-                )
-                SettingsGroupDivider(isTablet = isTablet)
                 SettingsSwitchRow(
                     title = stringResource(Res.string.nuvio_enhanced_nav_bar_show_live),
                     description = stringResource(Res.string.nuvio_enhanced_nav_bar_tab_description),
@@ -102,7 +88,6 @@ internal fun LazyListScope.liveTvSettingsContent(isTablet: Boolean) {
 
         fun onServerAdded() {
             // Adding a server shows the Live TV button in the navigation bar.
-            NuvioEnhancedSettingsRepository.setLiveTvEnabled(true)
             ThemeSettingsRepository.setLiveNavEnabled(true)
             addedMessage = "تمت إضافة السيرفر، وظهر زر Live TV بشريط التنقل."
         }

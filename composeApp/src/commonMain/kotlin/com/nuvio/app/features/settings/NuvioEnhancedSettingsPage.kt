@@ -384,18 +384,6 @@ private fun NuvioEnhancedSettingsPageContent(
                         NuvioEnhancedSettingsRepository.setStatusBarVisible(it)
                     },
                 )
-                SettingsGroupDivider(isTablet = isTablet)
-                SettingsSwitchRow(
-                    title = stringResource(Res.string.nuvio_enhanced_live_tv_title),
-                    description = stringResource(Res.string.nuvio_enhanced_live_tv_desc),
-                    checked = settings.liveTvEnabled,
-                    isTablet = isTablet,
-                    highlighted = isNew(NuvioEnhancedFeature.LiveTvControls),
-                    onCheckedChange = {
-                        markSeen(NuvioEnhancedFeature.LiveTvControls)
-                        NuvioEnhancedSettingsRepository.setLiveTvEnabled(it)
-                    },
-                )
             }
         }
         }

@@ -1272,3 +1272,16 @@ Ali's 1.0.2 trial notes. Hooks — keep wired on future merges:
   trials the IPA; Android + iPhone publish together.
 - Downloads stay in the app-default folder (Ali's decision); no external
   download folder on iOS.
+- Release 1.1.0/111 (Ali, 2026-12-24): removed the duplicated, non-working
+  first "Live TV tab" toggle (Enhanced liveTvEnabled switch) from
+  LiveTvSettingsPage.kt and from NuvioEnhancedSettingsPage.kt; only the
+  working "Show Live TV" navigation-bar toggle
+  (ThemeSettingsRepository.liveNavEnabled) remains, with the server cards.
+  Adding a server still calls ThemeSettingsRepository.setLiveNavEnabled(true)
+  so the Live TV button appears in the navigation bar. The stored
+  liveTvEnabled field stays in NuvioEnhancedSettingsRepository for data
+  compatibility only; no settings UI references it. Version.xcconfig
+  CURRENT_PROJECT_VERSION 110 -> 111 (MARKETING 1.1.0), release build with
+  no Test label, same package/signing, stable asset names. Local only,
+  no publish until Ali trials. Same removal pushed to iOS branch
+  ios-cinemana-cee for the next iPhone build.
