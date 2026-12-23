@@ -3,11 +3,15 @@ package com.nuvio.app.features.player
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import platform.AVFAudio.AVAudioSession
+import platform.AVKit.AVPictureInPictureController
 import platform.AVFAudio.outputVolume
 import platform.Foundation.NSNotificationCenter
 import platform.MediaPlayer.MPVolumeView
@@ -23,6 +27,38 @@ import platform.UIKit.UISlider
 
 private const val playerPictureInPictureDidStartNotification = "NuvioPlayerPictureInPictureDidStart"
 private const val playerPictureInPictureDidStopNotification = "NuvioPlayerPictureInPictureDidStop"
+// Posted by the PiP button; PlayerPictureInPictureController.swift observes it
+// and calls startPictureInPicture() on the live AVPictureInPictureController.
+private const val playerPictureInPictureStartRequestNotification = "NuvioPlayerPictureInPictureStartRequest"
+
+/**
+ * Process-wide PiP state, fed by the Swift delegate's DidStart/DidStop
+ * notifications. Kept outside composition so a screen composed after PiP
+ * already started (or while it runs over the app on iPad) still reads the
+ * true state instead of a fresh false. Observers register once and stay for
+ * the process lifetime; they only flip this flag.
+ */
+private var playerPictureInPictureActive by mutableStateOf(false)
+private var playerPictureInPictureObserversRegistered = false
+
+private fun ensurePlayerPictureInPictureObservers() {
+    if (playerPictureInPictureObserversRegistered) return
+    playerPictureInPictureObserversRegistered = true
+    NSNotificationCenter.defaultCenter.addObserverForName(
+        name = playerPictureInPictureDidStartNotification,
+        `object` = null,
+        queue = null,
+    ) { _ ->
+        playerPictureInPictureActive = true
+    }
+    NSNotificationCenter.defaultCenter.addObserverForName(
+        name = playerPictureInPictureDidStopNotification,
+        `object` = null,
+        queue = null,
+    ) { _ ->
+        playerPictureInPictureActive = false
+    }
+}
 
 private const val lockPlayerToLandscapeNotification = "NuvioPlayerLockLandscape"
 private const val unlockPlayerOrientationNotification = "NuvioPlayerUnlockOrientation"
@@ -84,10 +120,43 @@ actual fun EnterImmersivePlayerMode(keepScreenAwake: Boolean) {
 actual fun ManagePlayerPictureInPicture(
     isPlaying: Boolean,
     videoSize: IntSize,
-) = Unit
+) {
+    // Nothing to push to AVKit per frame: the Swift controller already sets
+    // canStartPictureInPictureAutomaticallyFromInline and owns the
+    // background handoff, and its playback delegate reads position/rate
+    // from the MPV owner directly. This only arms the state observers so
+    // rememberIsInPictureInPicture() is truthful from the first start.
+    // isPlaying/videoSize are Android session parameters; unused here.
+    SideEffect { ensurePlayerPictureInPictureObservers() }
+}
 
 @Composable
-actual fun rememberIsInPictureInPicture(): Boolean = false
+actual fun rememberIsInPictureInPicture(): Boolean {
+    SideEffect { ensurePlayerPictureInPictureObservers() }
+    return playerPictureInPictureActive
+}
+
+@Composable
+actual fun rememberEnterPictureInPicture(): (() -> Boolean)? {
+    if (!AVPictureInPictureController.isPictureInPictureSupported()) return null
+    return remember {
+        {
+            // The Swift controller is the only owner of the
+            // AVPictureInPictureController, so the request crosses by
+            // notification (same bridge as DidStart/DidStop and the
+            // landscape lock). True means the request was dispatched;
+            // AVKit confirms asynchronously via DidStart, and the Swift
+            // side declines silently when PiP is not currently possible
+            // (no frame yet, already active/starting, no live player).
+            ensurePlayerPictureInPictureObservers()
+            NSNotificationCenter.defaultCenter.postNotificationName(
+                playerPictureInPictureStartRequestNotification,
+                null,
+            )
+            true
+        }
+    }
+}
 
 // The iOS player has no audio delay control yet.
 @Composable

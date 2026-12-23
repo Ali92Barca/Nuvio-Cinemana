@@ -273,12 +273,16 @@ internal fun TrackingProviderCards(
             modifier = Modifier.fillMaxWidth(),
         )
         MdbListProviderCard(Modifier.fillMaxWidth())
-        AnimeTrackingProviderCard(
-            brand = TrackingBrand.ANILIST,
-            uiState = aniListUiState,
-            preferences = animeSettings.aniList,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        // AniList card hidden for now (Ali, 2026-12-23: «عوفه خل يولي هسه
+        // وخل نخفي الخيار مالته من الاعدادات مستقبلا نحلها وترجع عود»).
+        // Linking still fails with invalid_client; code, keys and the card
+        // composable stay intact so restoring it is uncommenting this block.
+        // AnimeTrackingProviderCard(
+        //     brand = TrackingBrand.ANILIST,
+        //     uiState = aniListUiState,
+        //     preferences = animeSettings.aniList,
+        //     modifier = Modifier.fillMaxWidth(),
+        // )
         AnimeTrackingProviderCard(
             brand = TrackingBrand.MY_ANIME_LIST,
             uiState = malUiState,

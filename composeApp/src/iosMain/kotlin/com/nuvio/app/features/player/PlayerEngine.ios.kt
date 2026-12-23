@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.AutoSyncMpvEngineController
+import com.nuvio.app.features.audiosync.AudioSyncNativeRegistry
 import com.nuvio.app.features.audiosync.createIosAudioSyncFallback
 import com.nuvio.app.features.autosync.IosAutoSyncMpvPlatform
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -54,6 +55,7 @@ actual fun PlatformPlayerSurface(
     clearKeys: String?,
     externalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
     streamType: String?,
+    isLiveTv: Boolean,
     useYoutubeChunkedPlayback: Boolean,
     modifier: Modifier,
     playWhenReady: Boolean,
@@ -106,6 +108,9 @@ actual fun PlatformPlayerSurface(
             override fun pause() {
                 bridge.pause()
             }
+
+            override fun geminiCurrentSubtitleText(): String? =
+                subtitleText.trim().takeIf { it.isNotEmpty() }
 
             override fun seekTo(positionMs: Long) {
                 bridge.seekTo(positionMs)
@@ -338,6 +343,7 @@ actual fun PlatformPlayerSurface(
                     getSubtitleHeaders = subtitleHeaders,
                 )
             },
+            canUseAudioFallback = { AudioSyncNativeRegistry.bridge != null },
         )
     }
     DisposableEffect(autoSyncCoordinator) {

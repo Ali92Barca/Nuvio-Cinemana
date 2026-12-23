@@ -73,6 +73,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
 import com.nuvio.app.features.downloads.DownloadSubtitlePickerSheet
+import com.nuvio.app.features.downloads.streamEmbeddedSubtitleLanguages
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -193,6 +194,7 @@ fun StreamsScreen(
         mutableStateOf<Deferred<StreamItem?>?>(null)
     }
     var downloadChoiceMade by remember(videoId) { mutableStateOf(false) }
+    var replaceDownloadTarget by remember(videoId) { mutableStateOf<StreamItem?>(null) }
     val orderedUiState = orderedSourcesWithDownload(
         uiState, parentMetaId, videoId, seasonNumber, episodeNumber,
         stringResource(Res.string.stream_source_downloads),
@@ -387,6 +389,63 @@ fun StreamsScreen(
         )
 
 
+        fun startDownloadFlow(stream: StreamItem) {
+            downloadChoiceMade = false
+            downloadSubtitleTarget = stream
+            pendingResolvedDownload = when {
+                stream.needsServerPreparation -> downloadScope.async {
+                    try {
+                        ServerStreams.prepareDownload(stream)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        NuvioToastController.show(error.serverDownloadMessage())
+                        null
+                    }
+                }
+                DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream) ->
+                    downloadScope.async {
+                        when (
+                            val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
+                                stream = stream,
+                                season = seasonNumber,
+                                episode = episodeNumber,
+                            )
+                        ) {
+                            is DirectDebridPlayableResult.Success -> resolved.stream
+                            else -> {
+                                resolved.toastMessage()?.let { message ->
+                                    NuvioToastController.show(message)
+                                }
+                                null
+                            }
+                        }
+                    }
+                else -> null
+            }
+        }
+
+        // Already-downloaded episode/movie: ask before replacing it.
+        // Previously the download replaced the existing file immediately.
+        NuvioStatusModal(
+            title = "أكو نسخة محملة",
+            message = if (isEpisode) {
+                "أكو حلقة محملة أصلاً. تريد تستبدلها بهذا التحميل لو لا؟"
+            } else {
+                "أكو نسخة محملة أصلاً. تريد تستبدلها بهذا التحميل لو لا؟"
+            },
+            isVisible = replaceDownloadTarget != null,
+            confirmText = "استبدال",
+            dismissText = stringResource(Res.string.action_cancel),
+            destructive = true,
+            onConfirm = {
+                val target = replaceDownloadTarget
+                replaceDownloadTarget = null
+                if (target != null) startDownloadFlow(target)
+            },
+            onDismiss = { replaceDownloadTarget = null },
+        )
+
         StreamActionsSheet(
             stream = streamActionsTarget,
             externalPlayerEnabled = playerSettings.externalPlayerEnabled,
@@ -426,41 +485,15 @@ fun StreamsScreen(
                 }
             },
             onDownload = { stream ->
-                // Open the subtitle picker immediately; server preparation /
-                // debrid resolution and external subtitle fetching run in
-                // parallel while it is open.
-                downloadChoiceMade = false
-                downloadSubtitleTarget = stream
-                pendingResolvedDownload = when {
-                    stream.needsServerPreparation -> downloadScope.async {
-                        try {
-                            ServerStreams.prepareDownload(stream)
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Throwable) {
-                            NuvioToastController.show(error.serverDownloadMessage())
-                            null
-                        }
-                    }
-                    DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream) ->
-                        downloadScope.async {
-                            when (
-                                val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
-                                    stream = stream,
-                                    season = seasonNumber,
-                                    episode = episodeNumber,
-                                )
-                            ) {
-                                is DirectDebridPlayableResult.Success -> resolved.stream
-                                else -> {
-                                    resolved.toastMessage()?.let { message ->
-                                        NuvioToastController.show(message)
-                                    }
-                                    null
-                                }
-                            }
-                        }
-                    else -> null
+                if (DownloadsRepository.hasCompletedDownload(
+                        parentMetaId = parentMetaId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                    )
+                ) {
+                    replaceDownloadTarget = stream
+                } else {
+                    startDownloadFlow(stream)
                 }
             },
             onOpen = { stream, openExternally ->
@@ -479,6 +512,8 @@ fun StreamsScreen(
                 videoId = videoId,
                 primaryLanguage = playerSettings.preferredSubtitleLanguage,
                 secondaryLanguage = playerSettings.secondaryPreferredSubtitleLanguage,
+                embeddedLanguages = streamEmbeddedSubtitleLanguages(downloadStream),
+                sourceMatchedAvailable = downloadStream.externalSubtitles.isNotEmpty(),
                 onDismiss = {
                     if (!downloadChoiceMade) {
                         pendingResolvedDownload?.cancel()

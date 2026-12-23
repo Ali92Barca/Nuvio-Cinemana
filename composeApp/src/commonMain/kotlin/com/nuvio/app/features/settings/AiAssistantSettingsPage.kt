@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -158,6 +159,7 @@ private fun ProviderCredentials(
     model: String,
 ) {
     val uriHandler = LocalUriHandler.current
+    val saveError by AiAssistantSettingsRepository.saveError.collectAsState()
     var apiKeyDraft by rememberSaveable(provider, apiKey) { mutableStateOf(apiKey) }
     var modelDraft by rememberSaveable(provider, model) { mutableStateOf(model) }
     val keyUrl = when (provider) {
@@ -192,6 +194,13 @@ private fun ProviderCredentials(
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(Res.string.ai_settings_api_key),
         )
+        saveError?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         OutlinedTextField(
             value = modelDraft,
             onValueChange = { modelDraft = it },

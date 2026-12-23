@@ -101,11 +101,10 @@ internal object ContinueWatchingEnrichmentCache {
         source: WatchProgressSource,
     ): Pair<List<CachedNextUpItem>, List<CachedInProgressItem>> {
         val payload = loadPayload(profileId = profileId, source = source)
-        // Hide (and thereby clean) any live-channel rows cached before the
-        // Live TV exclusion existed.
-        val nextUp = payload?.nextUp?.filterNot { it.isLiveTvCachedItem() } ?: emptyList()
-        val inProgress = payload?.inProgress?.filterNot { it.isLiveTvCachedItem() } ?: emptyList()
-        return nextUp to inProgress
+        // Live-channel rows are cleaned once when the payload is decoded
+        // (see loadPayload), so repeated reads return the very same decoded
+        // lists with no filtering or storage work.
+        return (payload?.nextUp ?: emptyList()) to (payload?.inProgress ?: emptyList())
     }
 
     fun saveSnapshots(
@@ -188,8 +187,22 @@ internal object ContinueWatchingEnrichmentCache {
         }
         runCatching {
             json.decodeFromString<CachedEnrichmentPayload>(raw)
-        }.getOrNull()?.also { payload ->
+        }.getOrNull()?.let { decoded ->
+            // Hide (and thereby clean) any live-channel rows cached before
+            // the Live TV exclusion existed, once, at decode time.
+            val payload = if (
+                decoded.nextUp.any { it.isLiveTvCachedItem() } ||
+                decoded.inProgress.any { it.isLiveTvCachedItem() }
+            ) {
+                decoded.copy(
+                    nextUp = decoded.nextUp.filterNot { it.isLiveTvCachedItem() },
+                    inProgress = decoded.inProgress.filterNot { it.isLiveTvCachedItem() },
+                )
+            } else {
+                decoded
+            }
             cachedPayloads[scope] = payload
+            payload
         } ?: run {
             cachedPayloads[scope] = null
             ContinueWatchingEnrichmentStorage.removePayload(

@@ -4,6 +4,8 @@ import com.nuvio.app.core.storage.ProfileScopedKey
 import platform.Foundation.NSUserDefaults
 
 actual object AiAssistantSettingsStorage {
+    actual fun isInitialized(): Boolean = true
+
     actual fun loadEnabled(): Boolean? {
         val key = ProfileScopedKey.of("ai_assistant_enabled")
         val defaults = NSUserDefaults.standardUserDefaults

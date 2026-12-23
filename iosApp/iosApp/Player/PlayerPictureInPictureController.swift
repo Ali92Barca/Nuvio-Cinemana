@@ -5,6 +5,10 @@ let playerSceneDidActivateNotification = Notification.Name("NuvioPlayerSceneDidA
 // Consumed on the Kotlin side to keep the screen brightness scoped to the inline player.
 let playerPictureInPictureDidStartNotification = Notification.Name("NuvioPlayerPictureInPictureDidStart")
 let playerPictureInPictureDidStopNotification = Notification.Name("NuvioPlayerPictureInPictureDidStop")
+// Posted by the Compose PiP button (PlayerPlatformEffects.ios.kt); this
+// controller is the only owner of the AVPictureInPictureController, so the
+// manual-start request crosses by notification like the DidStart/DidStop pair.
+let playerPictureInPictureStartRequestNotification = Notification.Name("NuvioPlayerPictureInPictureStartRequest")
 
 /// PiP presents MPV's existing VideoToolbox buffers; MPV remains the audio and playback clock owner.
 final class PlayerPictureInPictureController: NSObject,
@@ -14,6 +18,7 @@ final class PlayerPictureInPictureController: NSObject,
     private weak var metalLayer: MetalLayer?
     private var controller: AVPictureInPictureController?
     private var sceneActivationObserver: NSObjectProtocol?
+    private var startRequestObserver: NSObjectProtocol?
     private let frameQueue: DispatchQueue
     private let prepareFrameRenderer: () -> Bool
     private let enqueueFrame: (CMSampleBuffer) -> Void
@@ -41,6 +46,7 @@ final class PlayerPictureInPictureController: NSObject,
     private var shouldReturnToInline = false
     private var stopRequested = false
     private var awaitingAutomaticStart = false
+    private var awaitingManualStart = false
     private var waitingForInlinePresentation = false
     private var restoringInline = false
     private var inlinePresentationPrepared = false
@@ -122,12 +128,48 @@ final class PlayerPictureInPictureController: NSObject,
         ) { [weak self] _ in
             self?.becameActive()
         }
+        startRequestObserver = NotificationCenter.default.addObserver(
+            forName: playerPictureInPictureStartRequestNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.startPictureInPictureFromRequest()
+        }
         metalLayer.pictureInPictureSink = self
     }
 
     deinit {
         if let sceneActivationObserver {
             NotificationCenter.default.removeObserver(sceneActivationObserver)
+        }
+        if let startRequestObserver {
+            NotificationCenter.default.removeObserver(startRequestObserver)
+        }
+    }
+
+    /// Manual start from the player-controls PiP button, while the app is
+    /// still in the foreground. Automatic start on backgrounding is AVKit's
+    /// (canStartPictureInPictureAutomaticallyFromInline + enteredBackground);
+    /// this is the explicit-button path only.
+    private func startPictureInPictureFromRequest() {
+        guard let controller, !isActive, !isStarting,
+              !controller.isPictureInPictureActive,
+              controller.isPictureInPicturePossible,
+              owner?.viewIfLoaded?.window != nil else { return }
+        // Feed AVKit from MPV's buffers before it asks for them; willStart
+        // sets this too, but priming must not wait for the delegate roundtrip.
+        metalLayer?.nuvioPiPConsumesVideo = true
+        updatePlaybackState()
+        isStarting = true
+        awaitingManualStart = true
+        controller.startPictureInPicture()
+        // If AVKit neither starts nor reports failure, do not stay in
+        // isStarting forever: keepsPlaybackAlive would block the normal
+        // background pause. willStart clears awaitingManualStart, so this
+        // only fires when the request was silently declined.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.awaitingManualStart, !self.isActive else { return }
+            self.awaitingManualStart = false
+            self.isStarting = false
+            self.metalLayer?.nuvioPiPConsumesVideo = self.isBackground
         }
     }
 
@@ -292,6 +334,11 @@ final class PlayerPictureInPictureController: NSObject,
             NotificationCenter.default.removeObserver(sceneActivationObserver)
             self.sceneActivationObserver = nil
         }
+        if let startRequestObserver {
+            NotificationCenter.default.removeObserver(startRequestObserver)
+            self.startRequestObserver = nil
+        }
+        awaitingManualStart = false
         frameLock.lock()
         acceptingFrames = false
         pendingFrame = nil
@@ -310,6 +357,7 @@ final class PlayerPictureInPictureController: NSObject,
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         awaitingAutomaticStart = false
+        awaitingManualStart = false
         cancelInlinePresentationWait()
         isStarting = true
         metalLayer?.nuvioPiPConsumesVideo = true
@@ -330,6 +378,7 @@ final class PlayerPictureInPictureController: NSObject,
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                    failedToStartPictureInPictureWithError error: Error) {
         awaitingAutomaticStart = false
+        awaitingManualStart = false
         cancelInlinePresentationWait()
         owner?.setPictureInPicturePlaceholderVisible(false)
         handoffGeneration &+= 1

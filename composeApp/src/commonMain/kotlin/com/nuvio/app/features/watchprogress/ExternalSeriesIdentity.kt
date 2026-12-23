@@ -115,7 +115,7 @@ internal object ExternalSeriesIdentity {
                 if (cleaned.year != null && year != null &&
                     kotlin.math.abs(cleaned.year - year) > 1
                 ) continue
-                if (id !in candidates) candidates[id] = year
+                candidates.putIfAbsent(id, year)
             }
         }
         // Identically named editions cannot be told apart by title + year.

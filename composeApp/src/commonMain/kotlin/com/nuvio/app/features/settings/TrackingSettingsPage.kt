@@ -264,7 +264,10 @@ internal fun LazyListScope.trackingSettingsContent(
                 title = stringResource(Res.string.settings_tracking_mdblist_section),
                 isTablet = isTablet,
             ) {
-                MdbListLibraryListsSection(isTablet = isTablet)
+                MdbListLibraryListsSection(
+                    isTablet = isTablet,
+                    watchedThresholdPercent = settingsUiState.mdbListWatchedThresholdPercent,
+                )
             }
         }
     }
@@ -854,7 +857,7 @@ internal fun effectiveTrackingRecommendationsSource(
 }
 
 @Composable
-private fun MdbListLibraryListsSection(isTablet: Boolean) {
+private fun MdbListLibraryListsSection(isTablet: Boolean, watchedThresholdPercent: Int) {
     var showPicker by rememberSaveable { mutableStateOf(false) }
     val options by remember { MdbListTracker.library.listOptions }.collectAsStateWithLifecycle(emptyList())
     val isRefreshing by remember { MdbListTracker.library.isRefreshing }.collectAsStateWithLifecycle(false)
@@ -874,6 +877,12 @@ private fun MdbListLibraryListsSection(isTablet: Boolean) {
                 MdbListTracker.library.prepare()
                 showPicker = true
             },
+        )
+        SettingsGroupDivider(isTablet = isTablet)
+        CompletionThresholdRow(
+            percent = watchedThresholdPercent,
+            isTablet = isTablet,
+            onCommit = TrackingSettingsRepository::setMdbListWatchedThresholdPercent,
         )
     }
 
@@ -910,9 +919,10 @@ private fun SimklFeaturesSection(
             onClick = { showAnimeIdPicker = true },
         )
         SettingsGroupDivider(isTablet = isTablet)
-        SimklCompletionThresholdRow(
+        CompletionThresholdRow(
             percent = settingsUiState.simklWatchedThresholdPercent,
             isTablet = isTablet,
+            onCommit = TrackingSettingsRepository::setSimklWatchedThresholdPercent,
         )
         SettingsGroupDivider(isTablet = isTablet)
         TrackingPreferenceActionRow(
@@ -976,9 +986,10 @@ private fun SimklFeaturesSection(
  * pause, so stopping early cannot mark a title watched behind the user's back.
  */
 @Composable
-private fun SimklCompletionThresholdRow(
+private fun CompletionThresholdRow(
     percent: Int,
     isTablet: Boolean,
+    onCommit: (Int) -> Unit,
 ) {
     val horizontalPadding = if (isTablet) 20.dp else 16.dp
     var sliderValue by remember(percent) { mutableFloatStateOf(percent.toFloat()) }
@@ -1018,7 +1029,7 @@ private fun SimklCompletionThresholdRow(
             value = sliderValue,
             onValueChange = { candidate -> sliderValue = candidate },
             onValueChangeFinished = {
-                TrackingSettingsRepository.setSimklWatchedThresholdPercent(sliderValue.roundToInt())
+                onCommit(sliderValue.roundToInt())
             },
             valueRange = SimklWatchedThresholdRange.first.toFloat()..
                 SimklWatchedThresholdRange.last.toFloat(),

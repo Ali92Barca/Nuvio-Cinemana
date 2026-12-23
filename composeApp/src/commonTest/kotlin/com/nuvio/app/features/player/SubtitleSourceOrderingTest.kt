@@ -324,6 +324,168 @@ class SubtitleSourceOrderingTest {
         )
     }
 
+    @Test
+    fun classifySubtitleSourceRecognizesBundledIptvAndExternal() {
+        // Bundled ids win, in instance-id form too.
+        assertEquals(
+            SubtitleSourceKind.CINEMANA,
+            classifySubtitleSource("addon:$CINEMANA_SUBTITLE_ADDON_ID:https://example.test/manifest.json"),
+        )
+        assertEquals(SubtitleSourceKind.CEE, classifySubtitleSource(CEE_SUBTITLE_ADDON_ID))
+        // Even with a native-looking video id, a bundled source stays bundled.
+        assertEquals(
+            SubtitleSourceKind.CEE,
+            classifySubtitleSource(CEE_SUBTITLE_ADDON_ID, videoId = "xt_s_1:1:1"),
+        )
+
+        // IPTV by manifest id (instance form), by name, by manifest id
+        // prefixes, and by native video/parent id.
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource("addon:org.betterstream.iptv:https://example.test/manifest.json"),
+        )
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource("addon:com.ghostvod.addon:https://example.test/manifest.json"),
+        )
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource("addon:com.example.iptv:https://x", providerName = "Better Stream"),
+        )
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource("addon:com.example.iptv:https://x", providerName = "GhostVod"),
+        )
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource(
+                "addon:com.example.iptv:https://x",
+                manifestIdPrefixes = listOf("xt_s_", "xt_m_"),
+            ),
+        )
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource(
+                "addon:com.example.iptv:https://x",
+                manifestIdPrefixes = listOf("ghostvod_series_"),
+            ),
+        )
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource(null, videoId = "xt_s_27735:1:2"),
+        )
+        assertEquals(
+            SubtitleSourceKind.IPTV,
+            classifySubtitleSource(null, parentMetaId = "ghostvod_series_27735_0"),
+        )
+
+        // Ordinary external add-ons and unknown sources are external.
+        assertEquals(
+            SubtitleSourceKind.EXTERNAL,
+            classifySubtitleSource("addon:com.example.aiostreams:https://x", providerName = "AIOStreams"),
+        )
+        assertEquals(SubtitleSourceKind.EXTERNAL, classifySubtitleSource(null))
+        assertEquals(
+            SubtitleSourceKind.EXTERNAL,
+            classifySubtitleSource("plugin:scraper-1", videoId = "tt123:1:1"),
+        )
+    }
+
+    @Test
+    fun iptvSourceNeverAutoSelectsExternalSubtitle() {
+        val iptvSource = "addon:org.betterstream.iptv:https://example.test/manifest.json"
+        // No embedded track: external and pinned bundled Arabic subtitles
+        // are all available, yet nothing is auto-selected (burned-in rule).
+        assertIs<AutoSubtitleChoice.None>(
+            resolveAutoSubtitleChoice(
+                embeddedTracks = emptyList(),
+                addonSubtitles = orderAddonSubtitlesForDisplay(listOf(external, cee, cinemana)),
+                sourceProviderAddonId = iptvSource,
+                targets = listOf("ar", "en"),
+                forcedOnly = false,
+                selectedAudioTrack = null,
+            ),
+        )
+        assertNull(
+            selectAutoAddonSubtitle(
+                subtitles = listOf(external, cinemana, cee),
+                sourceProviderAddonId = iptvSource,
+                targets = listOf("ar"),
+                forcedOnly = false,
+                selectedAudioTrack = null,
+            ),
+        )
+        // Same when IPTV is only known from the provider name / video id,
+        // which is how the player passes it in.
+        assertIs<AutoSubtitleChoice.None>(
+            resolveAutoSubtitleChoice(
+                embeddedTracks = emptyList(),
+                addonSubtitles = listOf(external),
+                sourceProviderAddonId = "addon:com.example.iptv:https://x",
+                targets = listOf("ar"),
+                forcedOnly = false,
+                selectedAudioTrack = null,
+                sourceKind = classifySubtitleSource(
+                    providerAddonId = "addon:com.example.iptv:https://x",
+                    providerName = "Better Stream",
+                    videoId = "xt_s_1:1:1",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun iptvSourceAutoSelectsEmbeddedTrackOnly() {
+        val iptvSource = "addon:com.ghostvod.addon:https://example.test/manifest.json"
+        val embeddedEnglish = SubtitleTrack(index = 0, id = "embedded-en", label = "English", language = "eng")
+        val embeddedArabic = SubtitleTrack(index = 1, id = "embedded-ar", label = "Arabic", language = "ara")
+        val targets = listOf("ar", "en")
+
+        // Arabic embedded wins; the external Arabic subtitle is not used.
+        assertEquals(
+            AutoSubtitleChoice.Embedded(1),
+            resolveAutoSubtitleChoice(
+                listOf(embeddedEnglish, embeddedArabic),
+                listOf(external, cinemana),
+                iptvSource, targets, forcedOnly = false, selectedAudioTrack = null,
+            ),
+        )
+        // No Arabic embedded: English embedded beats Arabic external —
+        // the language-tier rule does not pull an external subtitle in.
+        assertEquals(
+            AutoSubtitleChoice.Embedded(0),
+            resolveAutoSubtitleChoice(
+                listOf(embeddedEnglish),
+                listOf(external, cinemana),
+                iptvSource, targets, forcedOnly = false, selectedAudioTrack = null,
+            ),
+        )
+        // Forced-only mode: a forced embedded track may auto-select, a
+        // forced external subtitle may not.
+        val forcedEmbedded = embeddedEnglish.copy(id = "embedded-en-forced", isForced = true)
+        val audioEnglish = AudioTrack(index = 0, id = "audio-en", label = "English", language = "eng")
+        val forcedExternal = external.copy(
+            id = "external-en-forced",
+            url = "https://subs.example/external-en-forced.srt",
+            language = "en",
+        )
+        assertEquals(
+            AutoSubtitleChoice.Embedded(0),
+            resolveAutoSubtitleChoice(
+                listOf(forcedEmbedded),
+                listOf(forcedExternal),
+                iptvSource, listOf("en"), forcedOnly = true, selectedAudioTrack = audioEnglish,
+            ),
+        )
+        assertIs<AutoSubtitleChoice.None>(
+            resolveAutoSubtitleChoice(
+                emptyList(),
+                listOf(forcedExternal),
+                iptvSource, listOf("en"), forcedOnly = true, selectedAudioTrack = audioEnglish,
+            ),
+        )
+    }
+
     private fun addonSubtitle(
         id: String,
         addonId: String,
