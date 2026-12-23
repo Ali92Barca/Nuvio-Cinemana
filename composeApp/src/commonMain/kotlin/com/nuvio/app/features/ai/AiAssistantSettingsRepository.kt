@@ -9,9 +9,19 @@ object AiAssistantSettingsRepository {
     val uiState: StateFlow<AiAssistantSettings> = _uiState.asStateFlow()
 
     private var hasLoaded = false
+    private var loadedWhileUninitialized = false
+
+    private val _saveError = MutableStateFlow<String?>(null)
+    /** Arabic reason the last save did not land, or null when it did. Never contains a key. */
+    val saveError: StateFlow<String?> = _saveError.asStateFlow()
 
     fun ensureLoaded() {
-        if (hasLoaded) return
+        if (hasLoaded && !loadedWhileUninitialized) return
+        if (hasLoaded && !AiAssistantSettingsStorage.isInitialized()) return
+        // A load that ran before the platform store was initialized read
+        // empty values; do not latch it, so the saved keys appear once the
+        // store is ready instead of looking deleted.
+        loadedWhileUninitialized = !AiAssistantSettingsStorage.isInitialized()
         hasLoaded = true
         publish(
             AiAssistantSettings(
@@ -86,6 +96,11 @@ object AiAssistantSettingsRepository {
         ensureLoaded()
         val next = _uiState.value.transform()
         publish(next)
+        if (!AiAssistantSettingsStorage.isInitialized()) {
+            _saveError.value =
+                "تعذّر الحفظ: مخزن الإعدادات غير مهيأ بعد. أعد فتح التطبيق وجرّب مرة ثانية."
+            return
+        }
         AiAssistantSettingsStorage.saveEnabled(next.enabled)
         AiAssistantSettingsStorage.saveWebSearchEnabled(next.webSearchEnabled)
         AiAssistantSettingsStorage.saveProvider(next.provider.name)
@@ -98,6 +113,14 @@ object AiAssistantSettingsRepository {
         AiAssistantSettingsStorage.saveGroqModel(next.groqModel)
         AiAssistantSettingsStorage.saveGeminiModel(next.geminiModel)
         AiAssistantSettingsStorage.saveOpenRouterModel(next.openRouterModel)
+        // Verify the Gemini key read back (value itself is never logged or
+        // shown); a mismatch means the save did not really land.
+        val storedGeminiKey = AiAssistantSettingsStorage.loadGeminiApiKey()?.trim().orEmpty()
+        _saveError.value = if (storedGeminiKey == next.geminiApiKey) {
+            null
+        } else {
+            "تعذّر حفظ مفتاح Gemini: لم يثبت الحفظ في مخزن الإعدادات. جرّب مرة ثانية."
+        }
     }
 
     private fun publish(settings: AiAssistantSettings) {

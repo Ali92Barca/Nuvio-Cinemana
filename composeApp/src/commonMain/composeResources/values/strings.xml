@@ -3368,4 +3368,5 @@
     <string name="live_tv_pin_hint">PIN</string>
     <string name="nuvio_live_edit_catalogs">Edit catalogs</string>
     <string name="nuvio_live_edit_catalogs_hint">Long-press and drag to reorder. Changes apply immediately.</string>
+    <string name="anime_auth_missing_secret">AniList connection needs ANILIST_CLIENT_SECRET in the local configuration (local.properties). Add it yourself and try again.</string>
 </resources>

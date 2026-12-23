@@ -1,15 +1,15 @@
 import org.gradle.api.DefaultTask
-import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.CommandLineArgumentProvider
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -29,7 +29,6 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
     // A file collection (not @InputFile) so a missing local.properties is an
     // empty input instead of a validation failure: CI builds without the
     // optional secret generate empty defaults, local builds load it as before.
-    @get:Optional
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val localPropertiesFiles: ConfigurableFileCollection
@@ -61,10 +60,29 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
     @get:Input
     abstract val tmdbApiKey: Property<String>
 
+    @get:Input
+    abstract val requireClientIds: Property<Boolean>
+
     @TaskAction
     fun generate() {
         val props = Properties()
         localPropertiesFiles.files.firstOrNull { it.exists() }?.inputStream()?.use { props.load(it) }
+
+        // Release validation (Enhanced 0.4.13 lesson): a public/test build
+        // must never ship with tracker integrations silently disabled
+        // because a client ID is missing from local configuration. Names
+        // only in the failure — never values.
+        if (requireClientIds.getOrElse(false)) {
+            val required = listOf(
+                "ANILIST_CLIENT_ID", "MAL_CLIENT_ID", "SIMKL_CLIENT_ID", "TRAKT_CLIENT_ID",
+            )
+            val missing = required.filter { props.getProperty(it, "").isBlank() }
+            check(missing.isEmpty()) {
+                "Missing tracker client IDs in local.properties: " +
+                    missing.joinToString(", ") +
+                    " — refusing to build with integrations disabled."
+            }
+        }
 
         val outDir = outputDir.get().asFile
         outDir.resolve("com/nuvio/app/core/network").apply {
@@ -365,10 +383,13 @@ val mobileTestNumber = providers.fileContents(
     rootProject.layout.projectDirectory.file("../integration/mobile-test-number.txt"),
 ).asText.orNull?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 val isAndroidDebugBuild = requestedGradleTasks.any { "debug" in it && "ios" !in it }
-val displayAppVersionName = if (isAndroidDebugBuild && mobileTestNumber != null) {
-    "$releaseAppVersionName Test $mobileTestNumber"
-} else {
-    releaseAppVersionName
+// Release-type test builds pass -Pnuvio.test.number=N (see androidApp).
+val releaseTestNumber = providers.gradleProperty("nuvio.test.number").orNull
+    ?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+val displayAppVersionName = when {
+    releaseTestNumber != null -> "$releaseAppVersionName Test $releaseTestNumber"
+    isAndroidDebugBuild && mobileTestNumber != null -> "$releaseAppVersionName Test $mobileTestNumber"
+    else -> releaseAppVersionName
 }
 val displayAppVersionCode = if (isAndroidDebugBuild && mobileTestNumber != null) {
     releaseAppVersionCode + mobileTestNumber
@@ -387,6 +408,13 @@ val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generat
         .replace("http://api.introdb.app", "https://api.introdb.app"))
     sentryDsn.set(runtimeConfigValue("SENTRY_DSN"))
     tmdbApiKey.set(runtimeConfigValue("TMDB_API_KEY"))
+    // Required for release/test builds (assemble*Release or a numbered
+    // test build); plain debug/CI without local config stays buildable.
+    requireClientIds.set(
+        providers.gradleProperty("nuvio.test.number").isPresent ||
+            providers.gradleProperty("nuvio.requireClientIds").orNull == "true" ||
+            requestedGradleTasks.any { it.contains("release") && !it.contains("ios", ignoreCase = true) },
+    )
     sentryEnvironment.set(
         when {
             requestedGradleTasks.any { "benchmark" in it } -> "benchmark"

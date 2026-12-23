@@ -14,6 +14,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -103,6 +105,8 @@ internal fun DownloadSubtitlePickerSheet(
     videoId: String,
     primaryLanguage: String?,
     secondaryLanguage: String?,
+    embeddedLanguages: List<String> = emptyList(),
+    sourceMatchedAvailable: Boolean = false,
     onDismiss: () -> Unit,
     onSelected: (StreamSubtitle?) -> Unit,
 ) {
@@ -114,8 +118,11 @@ internal fun DownloadSubtitlePickerSheet(
     var subtitles by remember(type, videoId) { mutableStateOf<List<AddonSubtitle>>(emptyList()) }
     var pendingAddons by remember(type, videoId) { mutableStateOf<Int?>(null) }
     var finished by remember(type, videoId) { mutableStateOf(false) }
+    var addExternal by remember(type, videoId) { mutableStateOf(false) }
+    var selected by remember(type, videoId) { mutableStateOf<AddonSubtitle?>(null) }
 
-    LaunchedEffect(type, videoId, targets) {
+    LaunchedEffect(type, videoId, targets, addExternal) {
+        if (!addExternal) return@LaunchedEffect
         SubtitleRepository.externalAddonSubtitles(type, videoId).collect { batch ->
             pendingAddons = batch.pendingAddons
             if (batch.subtitles.isNotEmpty()) {
@@ -124,8 +131,12 @@ internal fun DownloadSubtitlePickerSheet(
             if (batch.pendingAddons == 0) finished = true
         }
     }
+    LaunchedEffect(subtitles, addExternal) {
+        if (addExternal && selected == null) selected = subtitles.firstOrNull()
+    }
 
-    fun choose(selected: StreamSubtitle?) {
+    fun choose(selectedSubtitle: StreamSubtitle?) {
+        val selected = selectedSubtitle
         onSelected(selected)
         coroutineScope.launch {
             dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
@@ -154,64 +165,353 @@ internal fun DownloadSubtitlePickerSheet(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             )
-            NuvioBottomSheetDivider()
-            // Pinned first and available immediately, while add-ons load below.
-            NuvioBottomSheetActionRow(
-                icon = Icons.Rounded.Download,
-                title = stringResource(Res.string.downloads_subtitle_picker_none),
-                onClick = { choose(null) },
+            EmbeddedSubtitleInfoLine(
+                embeddedLanguages = embeddedLanguages,
+                primaryLanguage = primaryLanguage,
+                secondaryLanguage = secondaryLanguage,
+                sourceMatchedAvailable = sourceMatchedAvailable,
+                horizontalPadding = 16,
+            )
+            ExternalSubtitleCheckboxRow(
+                checked = addExternal,
+                onCheckedChange = { checked ->
+                    addExternal = checked
+                    if (!checked) selected = null
+                },
+                horizontalPadding = 16,
             )
             NuvioBottomSheetDivider()
-            val pending = pendingAddons
-            if (!finished) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    NuvioLoadingIndicator(modifier = Modifier.height(24.dp))
+            if (addExternal) {
+                val pending = pendingAddons
+                if (!finished) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NuvioLoadingIndicator(modifier = Modifier.height(24.dp))
+                        Text(
+                            text = stringResource(
+                                Res.string.downloads_subtitle_picker_searching,
+                                pending?.takeIf { it > 0 } ?: 0,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else if (subtitles.isEmpty()) {
                     Text(
-                        text = if (pending != null && pending > 0) {
-                            stringResource(Res.string.downloads_subtitle_picker_searching, pending)
-                        } else {
-                            stringResource(Res.string.downloads_subtitle_picker_searching, 0)
-                        },
+                        text = stringResource(Res.string.downloads_subtitle_picker_no_results),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
-            } else if (subtitles.isEmpty()) {
-                Text(
-                    text = stringResource(Res.string.downloads_subtitle_picker_no_results),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-            if (subtitles.isNotEmpty()) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                ) {
-                    items(
-                        items = subtitles,
-                        key = { subtitle ->
-                            "${subtitle.addonId.orEmpty()}|${subtitle.id}|${subtitle.url}"
-                        },
-                    ) { subtitle ->
-                        NuvioBottomSheetActionRow(
-                            icon = Icons.Rounded.Subtitles,
-                            title = subtitle.display,
-                            onClick = { choose(subtitle.toDownloadStreamSubtitle()) },
-                        )
-                        NuvioBottomSheetDivider()
+                if (subtitles.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                    ) {
+                        items(
+                            items = subtitles,
+                            key = { subtitle ->
+                                "${subtitle.addonId.orEmpty()}|${subtitle.id}|${subtitle.url}"
+                            },
+                        ) { subtitle ->
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Rounded.Subtitles,
+                                title = subtitle.display,
+                                selected = selected?.url == subtitle.url &&
+                                    selected?.id == subtitle.id,
+                                onClick = { selected = subtitle },
+                            )
+                            NuvioBottomSheetDivider()
+                        }
                     }
                 }
             }
+            Button(
+                onClick = {
+                    choose(
+                        if (addExternal) selected?.toDownloadStreamSubtitle() else null,
+                    )
+                },
+                enabled = !addExternal || selected != null || (finished && subtitles.isEmpty()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text(text = "بدء التحميل")
+            }
             Spacer(modifier = Modifier.height(4.dp))
         }
+    }
+}
+
+/**
+ * Batch subtitle step, shown BEFORE any download starts. First option is
+ * always «بدون ترجمة خارجية»; then the source-matched subtitle when the
+ * chosen provider is Cinemana/CEE (or the stream carries one); then external
+ * add-on subtitles streaming in progressively, grouped by add-on + language
+ * because the choice is re-resolved for every episode in the batch.
+ */
+@Composable
+internal fun BatchSubtitleChoiceContent(
+    type: String,
+    videoId: String,
+    primaryLanguage: String?,
+    secondaryLanguage: String?,
+    sourceProviderName: String?,
+    sourceMatchedAvailable: Boolean,
+    embeddedLanguages: List<String> = emptyList(),
+    sourceKnown: Boolean = true,
+    selectedChoice: BatchSubtitleChoice,
+    onChoiceSelected: (BatchSubtitleChoice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val targets = remember(primaryLanguage, secondaryLanguage) {
+        downloadSubtitleLanguageTargets(primaryLanguage, secondaryLanguage)
+    }
+    var subtitles by remember(type, videoId) { mutableStateOf<List<AddonSubtitle>>(emptyList()) }
+    var pendingAddons by remember(type, videoId) { mutableStateOf<Int?>(null) }
+    var finished by remember(type, videoId) { mutableStateOf(false) }
+    var addExternal by remember(type, videoId) {
+        mutableStateOf(selectedChoice.mode != BatchSubtitleMode.None)
+    }
+
+    LaunchedEffect(type, videoId, targets, addExternal) {
+        if (!addExternal) return@LaunchedEffect
+        SubtitleRepository.externalAddonSubtitles(type, videoId).collect { batch ->
+            pendingAddons = batch.pendingAddons
+            if (batch.subtitles.isNotEmpty()) {
+                subtitles = filterDownloadSubtitles(subtitles + batch.subtitles, targets)
+            }
+            if (batch.pendingAddons == 0) finished = true
+        }
+    }
+
+    // One row per add-on + language: that pair is what gets applied to
+    // every episode, not this episode's specific subtitle file.
+    val groupedChoices = remember(subtitles) {
+        subtitles
+            .groupBy { subtitle ->
+                "${subtitle.addonId.orEmpty()}|${subtitle.language.lowercase()}"
+            }
+            .values
+            .map { group -> group.first() }
+    }
+
+    LaunchedEffect(groupedChoices, addExternal, selectedChoice.mode) {
+        if (addExternal && selectedChoice.mode == BatchSubtitleMode.None &&
+            !sourceMatchedAvailable
+        ) {
+            groupedChoices.firstOrNull()?.let { subtitle ->
+                onChoiceSelected(
+                    BatchSubtitleChoice(
+                        mode = BatchSubtitleMode.ExternalAddon,
+                        addonId = subtitle.addonId,
+                        addonName = subtitle.addonName,
+                        language = subtitle.language,
+                        displayName = subtitle.display,
+                    ),
+                )
+            }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = "اختيار الترجمة",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
+        Text(
+            text = "اختر مرة واحدة ويُطبَّق على كل حلقة. الترجمة تُحفظ بجانب الفيديو بنفس الاسم، وفشلها ما يضيّع الفيديو.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
+        )
+        EmbeddedSubtitleInfoLine(
+            embeddedLanguages = embeddedLanguages,
+            primaryLanguage = primaryLanguage,
+            secondaryLanguage = secondaryLanguage,
+            sourceMatchedAvailable = sourceMatchedAvailable,
+            sourceKnown = sourceKnown,
+            horizontalPadding = 20,
+        )
+        ExternalSubtitleCheckboxRow(
+            checked = addExternal,
+            onCheckedChange = { checked ->
+                addExternal = checked
+                if (!checked) {
+                    onChoiceSelected(BatchSubtitleChoice.NONE)
+                } else if (sourceMatchedAvailable &&
+                    selectedChoice.mode == BatchSubtitleMode.None
+                ) {
+                    onChoiceSelected(
+                        BatchSubtitleChoice(
+                            mode = BatchSubtitleMode.SourceMatched,
+                            language = targets.firstOrNull() ?: "ar",
+                            displayName = sourceProviderName,
+                        ),
+                    )
+                }
+            },
+            horizontalPadding = 20,
+        )
+        if (addExternal) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp),
+        ) {
+            if (sourceMatchedAvailable) {
+                item(key = "batch-subtitle-source") {
+                    BatchSubtitleChoiceRow(
+                        title = "ترجمة عربية من نفس المصدر" +
+                            (sourceProviderName?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
+                        subtitle = "ترجمة المصدر نفسه لكل حلقة (Cinemana ← Cinemana، CEE ← CEE)",
+                        selected = selectedChoice.mode == BatchSubtitleMode.SourceMatched,
+                        onClick = {
+                            onChoiceSelected(
+                                BatchSubtitleChoice(
+                                    mode = BatchSubtitleMode.SourceMatched,
+                                    language = targets.firstOrNull() ?: "ar",
+                                    displayName = sourceProviderName,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+            if (!finished) {
+                item(key = "batch-subtitle-searching") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NuvioLoadingIndicator(modifier = Modifier.height(24.dp))
+                        Text(
+                            text = "جاري البحث بإضافات الترجمة الخارجية…" +
+                                (pendingAddons?.takeIf { it > 0 }?.let { " (باقي $it)" } ?: ""),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else if (groupedChoices.isEmpty()) {
+                item(key = "batch-subtitle-empty") {
+                    Text(
+                        text = "ما لكينا ترجمة خارجية بلغاتك المفضلة لهذه الحلقة.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
+            }
+            items(
+                items = groupedChoices,
+                key = { subtitle ->
+                    "batch-subtitle-${subtitle.addonId.orEmpty()}|${subtitle.language.lowercase()}"
+                },
+            ) { subtitle ->
+                val choice = BatchSubtitleChoice(
+                    mode = BatchSubtitleMode.ExternalAddon,
+                    addonId = subtitle.addonId,
+                    addonName = subtitle.addonName,
+                    language = subtitle.language,
+                    displayName = subtitle.display,
+                )
+                BatchSubtitleChoiceRow(
+                    title = subtitle.display,
+                    subtitle = "ترجمة خارجية من ${subtitle.addonName ?: "إضافة"} — تُجلب لكل حلقة بلغتها",
+                    selected = selectedChoice.mode == BatchSubtitleMode.ExternalAddon &&
+                        selectedChoice.addonId == subtitle.addonId &&
+                        selectedChoice.language.equals(subtitle.language, ignoreCase = true),
+                    onClick = { onChoiceSelected(choice) },
+                )
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun BatchSubtitleChoiceRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    NuvioBottomSheetActionRow(
+        icon = Icons.Rounded.Subtitles,
+        title = title,
+        selected = selected,
+        onClick = onClick,
+    )
+    Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+    )
+    NuvioBottomSheetDivider()
+}
+
+
+/** Top info line: embedded subtitle carried by the chosen source. */
+@Composable
+private fun EmbeddedSubtitleInfoLine(
+    embeddedLanguages: List<String>,
+    primaryLanguage: String?,
+    secondaryLanguage: String?,
+    sourceMatchedAvailable: Boolean,
+    sourceKnown: Boolean = true,
+    horizontalPadding: Int,
+) {
+    Text(
+        text = embeddedSubtitleInfoText(
+            embeddedLanguages = embeddedLanguages,
+            primaryLanguage = primaryLanguage,
+            secondaryLanguage = secondaryLanguage,
+            sourceMatchedAvailable = sourceMatchedAvailable,
+            sourceKnown = sourceKnown,
+        ),
+        style = MaterialTheme.typography.bodyLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding.dp, vertical = 8.dp),
+    )
+}
+
+/** «إضافة ترجمة خارجية» checkbox: checked shows the external options below. */
+@Composable
+private fun ExternalSubtitleCheckboxRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    horizontalPadding: Int,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            text = "إضافة ترجمة خارجية",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

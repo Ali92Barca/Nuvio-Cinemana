@@ -27,26 +27,39 @@ internal fun Modifier.geminiSubtitlePress(
     name: String,
     onClick: () -> Unit,
     onTranslate: (() -> Unit)?,
+    onSync: (() -> Unit)? = null,
 ): Modifier {
     var showActions by remember(key) { mutableStateOf(false) }
-    if (showActions && onTranslate != null) {
+    if (showActions && (onTranslate != null || onSync != null)) {
         AlertDialog(
             onDismissRequest = { showActions = false },
             title = { Text(stringResource(Res.string.player_subtitle_ai_action)) },
             text = { Text(name) },
             confirmButton = {
-                TextButton(onClick = {
-                    showActions = false
-                    onClick()
-                    onTranslate()
-                }) { Text(stringResource(Res.string.player_subtitle_ai_action)) }
+                if (onTranslate != null) {
+                    TextButton(onClick = {
+                        showActions = false
+                        // Translate first: selecting the row first could
+                        // churn the modal/selection and swallow the request
+                        // silently (Ali: long-press → ترجمة = nothing).
+                        onTranslate()
+                        onClick()
+                    }) { Text(stringResource(Res.string.player_subtitle_ai_action)) }
+                }
             },
+            // Subtitle-sync panel stays reachable from the same long-press
+            // on the selected row, alongside Gemini translation.
             dismissButton = {
-                TextButton(onClick = { showActions = false }) { Text(stringResource(Res.string.action_cancel)) }
+                if (onSync != null) {
+                    TextButton(onClick = {
+                        showActions = false
+                        onSync()
+                    }) { Text("مزامنة") }
+                }
             },
         )
     }
-    return combinedClickable(onClick = onClick, onLongClick = onTranslate?.let { { showActions = true } })
+    return combinedClickable(onClick = onClick, onLongClick = if (onTranslate != null || onSync != null) ({ showActions = true }) else null)
 }
 
 internal fun AddonSubtitle.isGeminiTextSource(): Boolean =

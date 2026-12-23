@@ -7,10 +7,27 @@ import com.nuvio.app.core.storage.ProfileScopedKey
 actual object AiAssistantSettingsStorage {
     private const val preferencesName = "nuvio_ai_assistant_settings"
     private var preferences: SharedPreferences? = null
+    private var appContext: Context? = null
 
     fun initialize(context: Context) {
-        preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+        appContext = context.applicationContext
+        preferences = appContext?.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     }
+
+    /**
+     * Lazy initialization for save paths that hold a Context. This storage
+     * was the one store MainActivity never initialized, so every save used
+     * to vanish silently; callers with a Context can now heal that instead
+     * of depending on startup order alone.
+     */
+    fun ensureInitialized(context: Context? = null): Boolean {
+        if (preferences != null) return true
+        val candidate = context?.applicationContext ?: appContext ?: return false
+        initialize(candidate)
+        return preferences != null
+    }
+
+    actual fun isInitialized(): Boolean = preferences != null || ensureInitialized()
 
     actual fun loadEnabled(): Boolean? = loadBoolean("enabled")
     actual fun saveEnabled(value: Boolean) = saveBoolean("enabled", value)
@@ -26,11 +43,32 @@ actual object AiAssistantSettingsStorage {
     actual fun saveGroqApiKey(value: String) = saveString("groq_api_key", value)
     actual fun loadGeminiApiKey(): String? = loadString("gemini_api_key")
     actual fun saveGeminiApiKey(value: String) = saveString("gemini_api_key", value)
-    internal suspend fun persistGeminiTranslationKey(value: String): Boolean {
-        val prefs = preferences ?: return false
+    /** Why a Gemini key save did or did not land; never carries the key itself. */
+    internal enum class GeminiKeySaveResult {
+        SAVED,
+        NOT_INITIALIZED,
+        COMMIT_FAILED,
+        VERIFY_FAILED,
+    }
+
+    internal suspend fun persistGeminiTranslationKey(
+        context: Context?,
+        value: String,
+    ): GeminiKeySaveResult {
+        if (!ensureInitialized(context)) return GeminiKeySaveResult.NOT_INITIALIZED
+        val prefs = preferences ?: return GeminiKeySaveResult.NOT_INITIALIZED
         val key = ProfileScopedKey.of("gemini_api_key")
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            prefs.edit().putString(key, value).commit()
+            val committed = runCatching {
+                prefs.edit().putString(key, value).commit()
+            }.getOrDefault(false)
+            when {
+                !committed -> GeminiKeySaveResult.COMMIT_FAILED
+                // Read back without logging the value: a commit that does
+                // not read back must be reported, not shown as saved.
+                prefs.getString(key, null) != value -> GeminiKeySaveResult.VERIFY_FAILED
+                else -> GeminiKeySaveResult.SAVED
+            }
         }
     }
     actual fun loadOpenRouterApiKey(): String? = loadString("openrouter_api_key")

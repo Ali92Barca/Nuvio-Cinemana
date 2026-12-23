@@ -1,6 +1,8 @@
 package com.nuvio.app.features.ai
 
 internal expect object AiAssistantSettingsStorage {
+    /** False when the platform store was never initialized and saves would be lost. */
+    fun isInitialized(): Boolean
     fun loadEnabled(): Boolean?
     fun saveEnabled(value: Boolean)
     fun loadWebSearchEnabled(): Boolean?

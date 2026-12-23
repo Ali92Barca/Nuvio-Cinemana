@@ -96,6 +96,9 @@ expect fun PlatformPlayerSurface(
     clearKeys: String? = null,
     externalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle> = emptyList(),
     streamType: String? = null,
+    // Live TV channel (ball-button external audio): PCM/no-tunneling live
+    // path, live buffer and fingerprint capture. Films leave this false.
+    isLiveTv: Boolean = false,
     useYoutubeChunkedPlayback: Boolean = false,
     modifier: Modifier = Modifier,
     playWhenReady: Boolean = true,

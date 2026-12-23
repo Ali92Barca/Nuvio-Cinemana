@@ -68,4 +68,11 @@ internal fun useVodCacheForSource(
     youtubeChunked: Boolean,
     adaptive: Boolean,
     loopback: Boolean,
-): Boolean = vodCacheEnabled && !youtubeChunked && !adaptive && !loopback
+    localFile: Boolean = false,
+): Boolean = vodCacheEnabled && !youtubeChunked && !adaptive && !loopback && !localFile
+
+/** Downloaded/offline sources (file:// or content://) must never go through
+ * the HTTP-oriented VOD cache: it stalls local playback. */
+internal fun isLocalPlaybackSourceUrl(url: String): Boolean =
+    url.startsWith("file:", ignoreCase = true) ||
+        url.startsWith("content:", ignoreCase = true)

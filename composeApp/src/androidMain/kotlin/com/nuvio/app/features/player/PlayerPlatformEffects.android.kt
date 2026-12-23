@@ -112,6 +112,21 @@ actual fun ManagePlayerPictureInPicture(
 }
 
 @Composable
+actual fun rememberEnterPictureInPicture(): (() -> Boolean)? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+    val activity = LocalContext.current.findActivity() ?: return null
+    if (!activity.packageManager.hasSystemFeature(
+            android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE,
+        )
+    ) {
+        return null
+    }
+    return remember(activity) {
+        { PlayerPictureInPictureManager.enterPictureInPicture(activity) }
+    }
+}
+
+@Composable
 actual fun rememberIsInPictureInPicture(): Boolean {
     val context = LocalContext.current
     val activity = context.findActivity() ?: return false

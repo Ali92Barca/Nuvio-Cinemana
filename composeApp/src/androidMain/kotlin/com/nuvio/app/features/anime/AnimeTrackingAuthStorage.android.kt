@@ -26,8 +26,11 @@ internal actual object AnimeTrackingAuthStorage {
         packageName = context.packageName
     }
 
-    actual fun authScheme(): String =
-        if (packageName == "com.nuvio.enhanced.debug") "nuvioenhanced" else "nuviocinemana"
+    // The AniList/MAL client IDs in this build are registered with
+    // nuvioenhanced:// redirects (like Trakt/Simkl), so authorize requests
+    // must use that scheme or the providers reject them. The manifest
+    // listens on both schemes, so the callback reaches this install.
+    actual fun authScheme(): String = "nuvioenhanced"
 
     actual fun loadMetadata(provider: AnimeTrackingProvider): String? =
         preferences?.getString(scopedKey(provider, "metadata"), null)

@@ -71,6 +71,22 @@ internal object PlayerPictureInPictureManager {
         togglePlaybackCallback = callback
     }
 
+    /**
+     * Explicit PiP entry for a player-controls button. Unlike auto-enter on
+     * leaving the app, a deliberate tap also works while paused; it only
+     * needs an active player session. Playback continues in the floating
+     * window (both engines skip their ON_STOP pause while in PiP) and
+     * tapping the window returns to the same activity.
+     */
+    fun enterPictureInPicture(activity: Activity): Boolean {
+        if (!activity.canUsePictureInPicture()) return false
+        if (!sessionState.isActive) return false
+        if (activity.isInPictureInPictureMode) return false
+        return runCatching {
+            activity.enterPictureInPictureMode(buildParams(activity))
+        }.getOrDefault(false)
+    }
+
     fun onUserLeaveHint(activity: Activity): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             return false

@@ -3,12 +3,15 @@ package com.nuvio.app.features.downloads
 import androidx.compose.runtime.Composable
 import com.nuvio.app.core.i18n.localizedByteUnit
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
-import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.home_continue_watching_hours_minutes_left
-import nuvio.composeapp.generated.resources.home_continue_watching_minutes_left
-import org.jetbrains.compose.resources.stringResource
 
 internal const val DownloadTextSeparator = " • "
+
+/**
+ * Wraps a left-to-right segment (sizes, percent, speed) in Unicode bidi
+ * isolates so it renders in order inside Arabic text instead of the
+ * numbers/units interleaving with the Arabic words around them.
+ */
+internal fun ltrIsolate(text: String): String = "\u2066$text\u2069"
 
 internal val DownloadItem.sizeOnDiskBytes: Long
     get() = if (status == DownloadStatus.Completed) totalBytes ?: downloadedBytes else downloadedBytes
@@ -20,6 +23,10 @@ internal fun DownloadItem.posterArtwork(): String? =
     listOf(poster, background, episodeThumbnail).firstOrNull { !it.isNullOrBlank() }
 
 internal fun DownloadItem.landscapeArtwork(): String? =
+    listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() }
+
+/** Queued (not yet prepared) episodes show their artwork from creation. */
+internal fun PendingEpisodeDownload.landscapeArtwork(): String? =
     listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() }
 
 internal fun DownloadItem.episodeCode(): String? =
@@ -41,10 +48,11 @@ internal fun DownloadItem.episodeDisplayTitle(): String =
 internal fun formatTimeLeft(remainingMs: Long): String {
     val totalMinutes = (remainingMs / 60_000L).coerceAtLeast(1L)
     val hours = totalMinutes / 60L
-    return if (hours > 0L) {
-        stringResource(Res.string.home_continue_watching_hours_minutes_left, hours, totalMinutes % 60L)
-    } else {
-        stringResource(Res.string.home_continue_watching_minutes_left, totalMinutes)
+    val minutes = totalMinutes % 60L
+    return when {
+        hours > 0L && minutes > 0L -> "$hours ساعة و$minutes دقيقة"
+        hours > 0L -> "$hours ساعة"
+        else -> "$minutes دقيقة"
     }
 }
 

@@ -19,6 +19,7 @@ import org.jetbrains.compose.resources.getString
 
 internal actual object DownloadsLiveStatusPlatform {
     private const val channelId = "downloads_live_status"
+    private const val finishedChannelId = "downloads_finished"
     private const val notificationsPrefName = "nuvio_download_live_notifications"
     private const val trackedDownloadIdsKey = "tracked_download_ids"
 
@@ -28,6 +29,80 @@ internal actual object DownloadsLiveStatusPlatform {
     fun initialize(context: Context) {
         appContext = context.applicationContext
         ensureNotificationChannel()
+        ensureFinishedNotificationChannel()
+    }
+
+    actual fun onEpisodeFinished(
+        item: DownloadItem,
+        success: Boolean,
+        reason: String?,
+    ): Boolean {
+        val context = appContext ?: return false
+        if (!canPostNotifications(context)) return false
+        ensureFinishedNotificationChannel()
+        val episode = if (item.isEpisode) {
+            "S${item.seasonNumber} E${item.episodeNumber}"
+        } else {
+            null
+        }
+        val label = listOfNotNull(item.title, episode).joinToString(" • ")
+        val title = if (success) "اكتمل تحميل حلقة ✓" else "فشل تحميل حلقة"
+        val text = if (success) {
+            label
+        } else {
+            "$label — ${reason?.takeIf { it.isNotBlank() } ?: "سبب غير معروف"}"
+        }
+        val launchIntent = Intent().apply {
+            component = AppIconPlatform.currentLauncherComponent(context)
+            action = Intent.ACTION_VIEW
+            data = android.net.Uri.parse(buildDownloadsDeepLinkUrl())
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val finishedId = notificationId("finished:${item.id}:${item.updatedAtEpochMs}")
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            finishedId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, finishedChannelId)
+            .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(
+                if (success) {
+                    NotificationCompat.CATEGORY_STATUS
+                } else {
+                    NotificationCompat.CATEGORY_ERROR
+                },
+            )
+            .setContentIntent(pendingIntent)
+            .build()
+        NotificationManagerCompat.from(context).notify(finishedId, notification)
+        return true
+    }
+
+    private fun ensureFinishedNotificationChannel() {
+        val context = appContext ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return
+        if (manager.getNotificationChannel(finishedChannelId) != null) return
+        manager.createNotificationChannel(
+            NotificationChannel(
+                finishedChannelId,
+                "اكتمال التحميلات",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "إشعار عند اكتمال أو فشل تحميل كل حلقة"
+            },
+        )
     }
 
     actual fun onItemsChanged(items: List<DownloadItem>) {

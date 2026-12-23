@@ -36,10 +36,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.downloads_file_unavailable
 import com.nuvio.app.core.ui.NuvioActionLabel
 import com.nuvio.app.core.ui.NuvioScreen
@@ -65,9 +61,6 @@ import nuvio.composeapp.generated.resources.downloads_empty_title
 import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_open_directory
 import nuvio.composeapp.generated.resources.downloads_open_directory_failed
-import nuvio.composeapp.generated.resources.downloads_pause_all
-import nuvio.composeapp.generated.resources.downloads_resume_all
-import nuvio.composeapp.generated.resources.downloads_section_active
 import nuvio.composeapp.generated.resources.downloads_section_downloaded
 import nuvio.composeapp.generated.resources.downloads_show_downloads
 import nuvio.composeapp.generated.resources.downloads_titles
@@ -75,10 +68,6 @@ import nuvio.composeapp.generated.resources.downloads_watched_count
 import nuvio.composeapp.generated.resources.downloads_pending_cancelled
 import nuvio.composeapp.generated.resources.downloads_awaiting_source
 import nuvio.composeapp.generated.resources.downloads_pending_episode_count
-import nuvio.composeapp.generated.resources.downloads_pending_provider_quality
-import nuvio.composeapp.generated.resources.downloads_choose_sources
-import nuvio.composeapp.generated.resources.downloads_continue_searching
-import nuvio.composeapp.generated.resources.downloads_cancel_pending
 import nuvio.composeapp.generated.resources.episodes_season
 import nuvio.composeapp.generated.resources.episodes_specials
 import kotlinx.coroutines.async
@@ -111,6 +100,10 @@ fun DownloadsScreen(
     LaunchedEffect(downloadState.completedItems.size) {
         DownloadsRepository.markCompletedSeen()
     }
+    // Resume the persisted scheduled queue whenever downloads are opened.
+    LaunchedEffect(Unit) {
+        EpisodeDownloadCoordinator.ensureBatchRunner()
+    }
 
     val completedFiles = remember(downloadState.items) { downloadState.completedItems }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -120,12 +113,12 @@ fun DownloadsScreen(
         if (completedFiles.isEmpty()) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             while (true) {
-                unavailableIds = withContext(Dispatchers.IO) {
+                unavailableIds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     completedFiles.filter { item ->
                         DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) == null
                     }.mapTo(mutableSetOf()) { it.id }
                 }
-                delay(2_000)
+                kotlinx.coroutines.delay(2_000)
             }
         }
     }
@@ -138,6 +131,8 @@ fun DownloadsScreen(
     }
 
     var selectedShowId by rememberSaveable(initialShowId) { mutableStateOf(initialShowId) }
+    var queueDetailsShowId by rememberSaveable { mutableStateOf<String?>(null) }
+    val batchActivity by EpisodeDownloadCoordinator.batchActivity.collectAsStateWithLifecycle()
     var actionsItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteItemId by rememberSaveable { mutableStateOf<String?>(null) }
     val speeds = rememberDownloadSpeeds(uiState.items)
@@ -145,6 +140,7 @@ fun DownloadsScreen(
         { item: DownloadItem -> item.watchStatus(watchProgressState) }
     }
     com.nuvio.app.core.ui.PlatformBackHandler(enabled = isRootTab && selectedShowId != null) { selectedShowId = null }
+    PlatformBackHandler(enabled = queueDetailsShowId != null) { queueDetailsShowId = null }
     val openDownloadsDirectoryFailedText = stringResource(Res.string.downloads_open_directory_failed)
     val pendingCancelledText = stringResource(Res.string.downloads_pending_cancelled)
     val scope = rememberCoroutineScope()
@@ -159,7 +155,7 @@ fun DownloadsScreen(
     LaunchedEffect(pendingGroups, pendingChoiceGroupId, dismissedPromptKeys) {
         if (pendingChoiceGroupId != null) return@LaunchedEffect
         val group = pendingGroups.firstOrNull { group ->
-            group.searches.any { it.manualChoicePrompted } &&
+            group.searches.any { it.manualChoicePrompted && !it.isBatchQueueJob } &&
                 group.parentMetaId !in dismissedPromptKeys
         }
         pendingChoiceGroupId = group?.parentMetaId
@@ -178,18 +174,27 @@ fun DownloadsScreen(
     NuvioScreen {
         stickyHeader {
             NuvioScreenHeader(
-                title = if (selectedShowId == null) {
-                    stringResource(Res.string.compose_settings_root_downloads_title)
-                } else {
-                    selectedShowTitle ?: stringResource(Res.string.downloads_show_downloads)
+                title = when {
+                    queueDetailsShowId != null -> "قائمة التحميل"
+                    selectedShowId == null ->
+                        stringResource(Res.string.compose_settings_root_downloads_title)
+                    else -> selectedShowTitle
+                        ?: stringResource(Res.string.downloads_show_downloads)
                 },
-                onBack = if (isRootTab && selectedShowId == null) null else ({
-                    if (selectedShowId != null) {
-                        onBackFromShow?.invoke() ?: run { selectedShowId = null }
-                    } else {
-                        onBack()
-                    }
-                }),
+                onBack = if (isRootTab && selectedShowId == null &&
+                    queueDetailsShowId == null
+                ) {
+                    null
+                } else {
+                    ({
+                        when {
+                            queueDetailsShowId != null -> queueDetailsShowId = null
+                            selectedShowId != null ->
+                                onBackFromShow?.invoke() ?: run { selectedShowId = null }
+                            else -> onBack()
+                        }
+                    })
+                },
                 actions = {
                     IconButton(
                         onClick = {
@@ -208,7 +213,18 @@ fun DownloadsScreen(
         }
 
         val showId = selectedShowId
-        if (showId == null) {
+        val queueShowId = queueDetailsShowId
+        if (queueShowId != null) {
+            downloadsQueueDetailsContent(
+                showId = queueShowId,
+                items = uiState.items,
+                pendingJobs = uiState.batchQueueJobs
+                    .filter { it.parentMetaId == queueShowId },
+                batchQueuePaused = uiState.batchQueuePaused,
+                batchActivity = batchActivity,
+                speeds = speeds,
+            )
+        } else if (showId == null) {
             downloadsRootContent(
                 items = uiState.items,
                 pendingGroups = pendingGroups,
@@ -228,6 +244,9 @@ fun DownloadsScreen(
                 },
                 speeds = speeds,
                 watchStatusOf = watchStatusOf,
+                batchQueuePaused = uiState.batchQueuePaused,
+                batchActivity = batchActivity,
+                onOpenQueue = { group -> queueDetailsShowId = group.parentMetaId },
                 onPlay = onOpenDownload,
                 onOpenShow = { item ->
                     onNavigateToShow?.invoke(item.parentMetaId, item.title) ?: run { selectedShowId = item.parentMetaId }
@@ -239,6 +258,7 @@ fun DownloadsScreen(
                 episodes = uiState.items
                     .filter { it.isEpisode && it.parentMetaId == showId }
                     .sortedForSeriesDownloads(),
+                allItems = uiState.items,
                 speeds = speeds,
                 watchStatusOf = watchStatusOf,
                 onPlay = onOpenDownload,
@@ -284,6 +304,9 @@ fun DownloadsScreen(
 private fun LazyListScope.downloadsRootContent(
     items: List<DownloadItem>,
     pendingGroups: List<PendingShowGroup> = emptyList(),
+    batchQueuePaused: Boolean = false,
+    batchActivity: String? = null,
+    onOpenQueue: (PendingShowGroup) -> Unit = {},
     onOpenPending: (PendingShowGroup) -> Unit = {},
     onContinueSearching: (PendingShowGroup) -> Unit = {},
     onCancelPending: (PendingShowGroup) -> Unit = {},
@@ -305,14 +328,34 @@ private fun LazyListScope.downloadsRootContent(
 
     val activeItems = items.filter { it.status != DownloadStatus.Completed }
     val entries = items.downloadedEntries()
+    // Every queued episode belongs below, in «التحميلات الجارية والقائمة»,
+    // from queue creation (Ali: «اريد تلقائي ينزلن جوه مثل حلقة 38») —
+    // never stuck in the upper waiting section until resume is pressed.
+    val queuedJobs = pendingGroups
+        .flatMap { it.searches }
+        .filter { it.isBatchQueueJob }
+        .sortedBy { it.queueSequence }
 
     if (pendingGroups.isNotEmpty()) {
         item(key = "pending_header") {
-            SectionHeader(title = stringResource(Res.string.downloads_awaiting_source))
+            SectionHeader(
+                title = if (pendingGroups.any { group ->
+                        group.searches.any { it.isBatchQueueJob }
+                    }
+                ) {
+                    "قائمة التحميل بالترتيب"
+                } else {
+                    stringResource(Res.string.downloads_awaiting_source)
+                },
+            )
         }
         items(items = pendingGroups, key = { "pending:${it.parentMetaId}" }) { group ->
             PendingShowRow(
                 group = group,
+                batchQueuePaused = batchQueuePaused,
+                batchActivity = batchActivity,
+                hasActiveDownload = items.any { it.status == DownloadStatus.Downloading },
+                onOpenQueue = { onOpenQueue(group) },
                 onChooseSources = { onOpenPending(group) },
                 onContinueSearching = { onContinueSearching(group) },
                 onCancel = { onCancelPending(group) },
@@ -330,26 +373,36 @@ private fun LazyListScope.downloadsRootContent(
         )
     }
 
-    if (activeItems.isNotEmpty()) {
+    if (activeItems.isNotEmpty() || queuedJobs.isNotEmpty()) {
         item(key = "active_header") {
             val hasDownloading = activeItems.any { it.status == DownloadStatus.Downloading }
             val hasPaused = activeItems.any { it.status == DownloadStatus.Paused }
             SectionHeader(
-                title = stringResource(Res.string.downloads_section_active),
+                title = "التحميلات الجارية والقائمة",
                 actionText = when {
-                    activeItems.size < 2 -> null
-                    hasDownloading -> stringResource(Res.string.downloads_pause_all)
-                    hasPaused -> stringResource(Res.string.downloads_resume_all)
+                    batchQueuePaused -> "استئناف القائمة"
+                    hasDownloading || activeItems.any { it.status == DownloadStatus.Waiting } ||
+                        queuedJobs.isNotEmpty() ->
+                        "إيقاف القائمة مؤقتاً"
+                    hasPaused -> "استئناف القائمة"
                     else -> null
                 },
                 onAction = {
-                    if (hasDownloading) {
-                        DownloadsRepository.pauseActiveDownloads()
+                    if (batchQueuePaused || hasPaused && !hasDownloading) {
+                        DownloadsRepository.resumeBatchQueue()
                     } else {
-                        DownloadsRepository.resumePausedDownloads()
+                        DownloadsRepository.pauseBatchQueue()
                     }
                 },
             )
+        }
+        if (activeItems.any { it.status == DownloadStatus.Failed }) {
+            item(key = "retry_failed_only") {
+                PendingRowAction(
+                    label = "إعادة محاولة الفاشلة فقط",
+                    onClick = { DownloadsRepository.retryFailedDownloads() },
+                )
+            }
         }
         items(items = activeItems, key = { it.id }) { item ->
             ActiveDownloadRow(
@@ -358,6 +411,47 @@ private fun LazyListScope.downloadsRootContent(
                 inShowPage = false,
                 onToggle = item::toggleTransfer,
                 onOpenActions = { onOpenActions(item) },
+                queuePosition = batchQueuePosition(
+                    items.map { BatchQueueEntry(it.id, it.status, it.queueSequence) },
+                    item.id,
+                ),
+            )
+        }
+
+        // Queued episodes sit here automatically from creation, below the
+        // running download — no resume press needed to move them down.
+        items(items = queuedJobs, key = { "queued-job:${it.id}" }) { job ->
+            val episode = listOfNotNull(
+                job.seasonNumber?.let { season ->
+                    job.episodeNumber?.let { episode -> "S$season E$episode" }
+                },
+                job.episodeTitle,
+            ).joinToString(" • ").ifBlank { job.title }
+            val status = when {
+                job.paused || batchQueuePaused ->
+                    "متوقفة مؤقتاً • ${job.providerName} • ${job.qualityKey}"
+                job.lastError != null -> job.lastError
+                batchActivity != null &&
+                    job.id == queuedJobs.firstOrNull { !it.paused }?.id -> batchActivity
+                else -> "في قائمة الانتظار • ${job.providerName} • ${job.qualityKey}"
+            }
+            QueueEpisodeRow(
+                title = job.title,
+                status = "$episode\n$status",
+                imageUrl = job.landscapeArtwork(),
+                actions = buildList {
+                    if (!job.paused) {
+                        add("إيقاف مؤقت" to {
+                            DownloadsRepository.pausePendingQueueJob(job.id)
+                        })
+                    }
+                    add("استئناف" to {
+                        DownloadsRepository.prioritizePendingQueueJob(job.id)
+                    })
+                    add("إلغاء" to {
+                        DownloadsRepository.removePendingSourceSearch(job.id)
+                    })
+                },
             )
         }
     }
@@ -388,6 +482,7 @@ private fun LazyListScope.downloadsRootContent(
 
 private fun LazyListScope.downloadsShowContent(
     episodes: List<DownloadItem>,
+    allItems: List<DownloadItem> = episodes,
     speeds: Map<String, Long>,
     watchStatusOf: (DownloadItem) -> DownloadWatchStatus,
     onPlay: (DownloadItem) -> Unit,
@@ -444,6 +539,12 @@ private fun LazyListScope.downloadsShowContent(
                         inShowPage = true,
                         onToggle = item::toggleTransfer,
                         onOpenActions = { onOpenActions(item) },
+                        queuePosition = batchQueuePosition(
+                            allItems.map {
+                                BatchQueueEntry(it.id, it.status, it.queueSequence)
+                            },
+                            item.id,
+                        ),
                     )
                 }
             }
@@ -605,21 +706,51 @@ private fun DownloadItem.toggleTransfer() {
 @Composable
 private fun PendingShowRow(
     group: PendingShowGroup,
+    batchQueuePaused: Boolean = false,
+    batchActivity: String? = null,
+    hasActiveDownload: Boolean = false,
+    onOpenQueue: () -> Unit = {},
     onChooseSources: () -> Unit,
     onContinueSearching: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val first = group.searches.firstOrNull()
-    val episodeCountLabel = stringResource(Res.string.downloads_pending_episode_count, group.searches.size)
-    val providerQuality = first?.let {
-        stringResource(
-            Res.string.downloads_pending_provider_quality,
-            it.providerName,
-            it.qualityKey,
+    val isBatchQueue = group.searches.any { it.isBatchQueueJob }
+    val batchJobs = group.searches.filter { it.isBatchQueueJob }
+    val queueStateLabel = if (!isBatchQueue) {
+        null
+    } else {
+        batchQueueStateLabel(
+            queuePaused = batchQueuePaused,
+            hasDownloading = hasActiveDownload,
+            runnableJobs = batchJobs.count { !it.paused },
+            pausedJobs = batchJobs.count { it.paused },
+            nextAttemptAtEpochMs = batchJobs.filterNot { it.paused }
+                .minOfOrNull { it.nextAttemptAtEpochMs },
+            nowEpochMs = DownloadsClock.nowEpochMs(),
+            activityLabel = batchActivity,
+            lastError = batchJobs.firstOrNull { it.lastError != null }?.lastError,
         )
     }
+    val episodeCountLabel = if (isBatchQueue) {
+        "${group.searches.size} حلقة في قائمة الانتظار • تُحمَّل واحدة في كل مرة بالترتيب"
+    } else {
+        stringResource(Res.string.downloads_pending_episode_count, group.searches.size)
+    }
+    val providerQuality = first?.let {
+        "${it.providerName} • ${it.qualityKey}" +
+            (it.lastError?.let { error -> "\n$error" } ?: "")
+    }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isBatchQueue) {
+                    Modifier.clickable(onClick = onOpenQueue)
+                } else {
+                    Modifier
+                },
+            ),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
@@ -647,24 +778,42 @@ private fun PendingShowRow(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            queueStateLabel?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (isBatchQueue) {
+                    PendingRowAction(label = "تفاصيل القائمة", onClick = onOpenQueue)
+                }
+                if (!isBatchQueue) {
+                    PendingRowAction(
+                        label = "اختيار المصادر",
+                        onClick = onChooseSources,
+                    )
+                }
+                if (!isBatchQueue || batchQueuePaused) {
+                    PendingRowAction(
+                        label = if (isBatchQueue) "استئناف القائمة" else "متابعة البحث",
+                        onClick = if (isBatchQueue) {
+                            { DownloadsRepository.resumeBatchQueue() }
+                        } else {
+                            onContinueSearching
+                        },
+                    )
+                }
                 PendingRowAction(
-                    label = stringResource(Res.string.downloads_choose_sources),
-                    onClick = onChooseSources,
-                )
-                PendingRowAction(
-                    label = stringResource(Res.string.downloads_continue_searching),
-                    onClick = onContinueSearching,
-                )
-                PendingRowAction(
-                    label = stringResource(Res.string.downloads_cancel_pending),
+                    label = if (isBatchQueue) "إلغاء القائمة" else "إلغاء الانتظار",
                     color = MaterialTheme.colorScheme.error,
                     onClick = onCancel,
                 )
@@ -689,4 +838,217 @@ private fun PendingRowAction(
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
     )
+}
+
+
+/**
+ * One queued episode as a plain row with its artwork and info, like the
+ * running download row — no card (Ali, 2026-12-23: cancel the waiting
+ * episode card below; the queue card stays on top and the running/waiting
+ * episodes sit under it with their images and info).
+ */
+@Composable
+private fun QueueEpisodeRow(
+    title: String,
+    status: String,
+    imageUrl: String? = null,
+    statusColor: androidx.compose.ui.graphics.Color? = null,
+    actions: List<Pair<String, () -> Unit>>,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        DownloadThumbnail(imageUrl = imageUrl)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = statusColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (actions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    actions.forEach { (label, onClick) ->
+                        PendingRowAction(
+                            label = label,
+                            color = if (label == "إلغاء") {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            onClick = onClick,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Queue details page: every queued episode with its state/progress and
+ * per-episode pause / cancel / resume (resume switches priority to that
+ * episode), plus pause-all / resume-all. One concurrent download, partial
+ * files kept and resumed from where they stopped.
+ */
+private fun LazyListScope.downloadsQueueDetailsContent(
+    showId: String,
+    items: List<DownloadItem>,
+    pendingJobs: List<PendingEpisodeDownload>,
+    batchQueuePaused: Boolean,
+    batchActivity: String?,
+    speeds: Map<String, Long>,
+) {
+    val activeItems = items.filter {
+        it.parentMetaId == showId && it.status != DownloadStatus.Completed
+    }.sortedBy { it.queueSequence }
+    val showTitle = pendingJobs.firstOrNull()?.title
+        ?: activeItems.firstOrNull()?.title
+        ?: items.firstOrNull { it.parentMetaId == showId }?.title
+        ?: ""
+    item(key = "queue_title") {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = showTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = batchQueueStateLabel(
+                    queuePaused = batchQueuePaused,
+                    hasDownloading = items.any { it.status == DownloadStatus.Downloading },
+                    runnableJobs = pendingJobs.count { !it.paused },
+                    pausedJobs = pendingJobs.count { it.paused },
+                    nextAttemptAtEpochMs = pendingJobs.filterNot { it.paused }
+                        .minOfOrNull { it.nextAttemptAtEpochMs },
+                    nowEpochMs = DownloadsClock.nowEpochMs(),
+                    activityLabel = batchActivity,
+                    lastError = pendingJobs.firstOrNull { it.lastError != null }?.lastError,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PendingRowAction(
+                    label = "إيقاف الكل",
+                    onClick = { DownloadsRepository.pauseAllDownloads() },
+                )
+                PendingRowAction(
+                    label = "استئناف الكل",
+                    onClick = { DownloadsRepository.resumeAllDownloads() },
+                )
+            }
+        }
+    }
+    if (activeItems.isEmpty() && pendingJobs.isEmpty()) {
+        item(key = "queue_empty") {
+            DownloadsEmptyState(
+                title = "القائمة فارغة",
+                message = "كل الحلقات اكتملت أو انلغت.",
+            )
+        }
+        return
+    }
+    items(items = activeItems, key = { "queue-item:${it.id}" }) { item ->
+        val total = item.totalBytes?.takeIf { it > 0L }
+            ?: item.expectedBytes?.takeIf { it > 0L }
+        val percent = total?.let {
+            " • ${(item.downloadedBytes * 100L / it).coerceIn(0L, 100L)}%"
+        } ?: ""
+        val speed = speeds[item.id]?.takeIf { it > 0L }
+            ?.let { " • ${formatBytes(it)}/ث" } ?: ""
+        val status = when (item.status) {
+            DownloadStatus.Downloading ->
+                "جاري التحميل$percent • ${formatBytes(item.downloadedBytes)}$speed"
+            DownloadStatus.Waiting ->
+                "في قائمة الانتظار$percent • ${formatBytes(item.downloadedBytes)} محفوظة وتكمل من وين وقفت"
+            DownloadStatus.Paused ->
+                "متوقف مؤقتاً$percent • ${formatBytes(item.downloadedBytes)} محفوظة وتكمل من وين وقفت"
+            DownloadStatus.Failed -> item.errorMessage ?: "فشل التحميل"
+            DownloadStatus.Completed -> "اكتمل"
+        }
+        QueueEpisodeRow(
+            title = item.title,
+            status = item.episodeDisplayTitle() + "\n" + status,
+            imageUrl = item.landscapeArtwork(),
+            statusColor = if (item.status == DownloadStatus.Failed) {
+                MaterialTheme.colorScheme.error
+            } else {
+                null
+            },
+            actions = buildList {
+                if (item.status == DownloadStatus.Downloading ||
+                    item.status == DownloadStatus.Waiting
+                ) {
+                    add("إيقاف مؤقت" to { DownloadsRepository.pauseDownload(item.id) })
+                }
+                if (item.status == DownloadStatus.Paused ||
+                    item.status == DownloadStatus.Failed ||
+                    item.status == DownloadStatus.Waiting
+                ) {
+                    add("استئناف" to { DownloadsRepository.prioritizeDownload(item.id) })
+                }
+                add("إلغاء" to { DownloadsRepository.cancelDownload(item.id) })
+            },
+        )
+    }
+    items(items = pendingJobs, key = { "queue-job:${it.id}" }) { job ->
+        val episode = listOfNotNull(
+            job.seasonNumber?.let { season ->
+                job.episodeNumber?.let { episode -> "S$season E$episode" }
+            },
+            job.episodeTitle,
+        ).joinToString(" • ").ifBlank { job.title }
+        val status = when {
+            job.paused -> "متوقفة مؤقتاً • ${job.providerName} • ${job.qualityKey}"
+            job.lastError != null -> job.lastError
+            batchActivity != null &&
+                job.id == pendingJobs.firstOrNull { !it.paused }?.id -> batchActivity
+            else -> "في قائمة الانتظار • ${job.providerName} • ${job.qualityKey} • تبدأ تلقائياً بالترتيب"
+        }
+        QueueEpisodeRow(
+            title = job.title,
+            status = "$episode\n$status",
+            imageUrl = job.landscapeArtwork(),
+            actions = buildList {
+                if (!job.paused) {
+                    add(
+                        "إيقاف مؤقت" to {
+                            DownloadsRepository.pausePendingQueueJob(job.id)
+                        },
+                    )
+                }
+                add(
+                    "استئناف" to {
+                        DownloadsRepository.prioritizePendingQueueJob(job.id)
+                    },
+                )
+                add(
+                    "إلغاء" to {
+                        DownloadsRepository.removePendingSourceSearch(job.id)
+                    },
+                )
+            },
+        )
+    }
 }

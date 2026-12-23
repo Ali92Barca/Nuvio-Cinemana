@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -45,20 +46,47 @@ internal object DownloadSubtitles {
      * all of them were saved; a partial failure leaves the manifest
      * incomplete so a later retry refetches just the missing subtitles.
      */
-    suspend fun prepare(item: DownloadItem, localVideoUri: String): Boolean = withContext(Dispatchers.Default) {
+    suspend fun prepare(item: DownloadItem, localVideoUri: String): Boolean =
+        prepareWithReason(item, localVideoUri).first
+
+    /**
+     * Like [prepare] but retries automatically (subtitle links from add-ons
+     * are often short-lived/slow) and reports a clear Arabic reason when a
+     * subtitle still cannot be saved. The saved video is never touched.
+     */
+    suspend fun prepareWithReason(
+        item: DownloadItem,
+        localVideoUri: String,
+    ): Pair<Boolean, String?> {
+        var result = prepareOnce(item, localVideoUri)
+        var attempt = 1
+        while (!result.first && attempt < 3) {
+            delay(if (attempt == 1) 2_000L else 5_000L)
+            attempt++
+            result = prepareOnce(item, localVideoUri)
+        }
+        return result
+    }
+
+    private suspend fun prepareOnce(
+        item: DownloadItem,
+        localVideoUri: String,
+    ): Pair<Boolean, String?> = withContext(Dispatchers.Default) {
         val storage = DownloadSubtitleStorage(localVideoUri)
         val manifest = readManifest(storage)
         val saved = manifest.tracks.filter { storage.localFileUri(it.fileName) != null }.toMutableList()
         if (manifest.complete && saved.size == manifest.tracks.size &&
             item.knownSubtitleUrls().all { url -> saved.any { it.sourceUrl == url } }
         ) {
-            return@withContext true
+            return@withContext true to null
         }
         var failures = 0
+        val reasons = mutableListOf<String>()
         val usedFileNames = saved.map { it.fileName }.toMutableSet()
         val (loadedAddonSubtitles, failedRequests) =
             loadAddonSubtitlesCountingFailures(item.subtitleRequests)
         failures += failedRequests
+        if (failedRequests > 0) reasons += "تعذر جلب الترجمة من إضافة الترجمة"
         val addonSubtitles = loadedAddonSubtitles.map {
             StreamSubtitle(url = it.url, language = it.language, name = it.display, headers = it.headers)
         }
@@ -80,22 +108,40 @@ internal object DownloadSubtitles {
             val fetched = coroutineScope {
                 batch.map { subtitle ->
                     async {
+                        var reason: String? = null
                         val body = try {
-                            withTimeoutOrNull(15_000L) {
+                            val fetched = withTimeoutOrNull(30_000L) {
                                 httpGetTextWithHeaders(subtitle.url, subtitle.headers.orEmpty())
-                            }?.takeIf { it.isNotBlank() && PlayerSubtitleCueParser.parse(it, subtitle.url).isNotEmpty() }
+                            }
+                            when {
+                                fetched == null -> {
+                                    reason = "انتهت مهلة جلب الترجمة (رابط بطيء أو منتهي)"
+                                    null
+                                }
+                                fetched.isBlank() -> {
+                                    reason = "رابط الترجمة رجّع ملف فارغ"
+                                    null
+                                }
+                                PlayerSubtitleCueParser.parse(fetched, subtitle.url).isEmpty() -> {
+                                    reason = "الملف المرجوع مو ترجمة صالحة (صيغة غير مدعومة أو صفحة خطأ)"
+                                    null
+                                }
+                                else -> fetched
+                            }
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
+                            reason = "فشل جلب الترجمة: ${error.message?.take(120) ?: "خطأ شبكة"}"
                             null
                         }
-                        subtitle to body
+                        Triple(subtitle, body, reason)
                     }
                 }.awaitAll()
             }
-            for ((subtitle, body) in fetched) {
+            for ((subtitle, body, reason) in fetched) {
                 currentCoroutineContext().ensureActive()
                 if (body == null) {
                     failures++
+                    reason?.let { reasons += it }
                     continue
                 }
                 val extension = PlayerSubtitleCueParser.fileExtension(body, subtitle.url)
@@ -114,6 +160,8 @@ internal object DownloadSubtitles {
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     failures++
+                    reasons += "تعذر كتابة ملف الترجمة بجانب الحلقة: " +
+                        (error.message?.take(120) ?: "صلاحية/مسار")
                 }
             }
         }
@@ -125,7 +173,14 @@ internal object DownloadSubtitles {
                 json.encodeToString(SubtitleManifest(complete = complete, tracks = saved)),
             )
         }.isSuccess
-        complete && manifestWritten
+        if (!manifestWritten) reasons += "تعذر كتابة ملف فهرس الترجمات بجانب الحلقة"
+        val done = complete && manifestWritten
+        done to if (done) {
+            null
+        } else {
+            "$DOWNLOAD_SUBTITLE_PARTIAL_ERROR — السبب: " +
+                reasons.distinct().joinToString("؛ ").ifBlank { "سبب غير معروف" }
+        }
     }
 
     fun localSubtitles(localVideoUri: String): List<StreamSubtitle> {
@@ -143,10 +198,15 @@ internal object DownloadSubtitles {
         val known = fromManifest.map { it.url }.toSet()
         val scanned = storage.listSiblingFileNames()
             .filter { name ->
-                val ext = name.substringAfterLast('.', "").lowercase()
+                // Legacy "<episode>.srt.txt" / "<episode>.srt (1).txt" from
+                // before the MIME fix still counts as the episode subtitle.
+                val effective = name
+                    .replace(Regex(" \\(\\d+\\)\\.txt$"), "")
+                    .removeSuffix(".txt")
+                val ext = effective.substringAfterLast('.', "").lowercase()
                 ext in SubtitleExtensions &&
-                    (name.substringBeforeLast('.') == baseName ||
-                        name.startsWith("$baseName."))
+                    (effective.substringBeforeLast('.') == baseName ||
+                        effective.startsWith("$baseName."))
             }
             .mapNotNull { name ->
                 val uri = storage.localFileUri(name) ?: return@mapNotNull null

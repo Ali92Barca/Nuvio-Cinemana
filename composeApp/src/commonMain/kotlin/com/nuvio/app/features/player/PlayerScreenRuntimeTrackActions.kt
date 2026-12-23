@@ -43,6 +43,34 @@ internal val PlayerScreenRuntime.visibleAddonSubtitles: List<AddonSubtitle>
         return orderAddonSubtitlesForDisplay(withSelected)
     }
 
+/**
+ * Kind of the playing source for automatic subtitle selection. The source
+ * manifest's id prefixes are included when the installed add-on can be
+ * matched by manifest id, so an IPTV add-on with an unrecognizable name/id
+ * is still caught by its Xtream/GhostVod prefixes (see classifySubtitleSource).
+ */
+internal val PlayerScreenRuntime.subtitleSourceKind: SubtitleSourceKind
+    get() {
+        val manifestId = normalizeSubtitleProviderAddonId(activeProviderAddonId)
+        val prefixes = if (manifestId == null) {
+            emptyList()
+        } else {
+            addonsUiState.addons
+                .mapNotNull { it.manifest }
+                .filter { it.id == manifestId }
+                .flatMap { manifest ->
+                    manifest.idPrefixes + manifest.resources.flatMap { it.idPrefixes }
+                }
+        }
+        return classifySubtitleSource(
+            providerAddonId = activeProviderAddonId,
+            providerName = activeProviderName,
+            videoId = activeVideoId,
+            parentMetaId = parentMetaId,
+            manifestIdPrefixes = prefixes,
+        )
+    }
+
 internal val PlayerScreenRuntime.selectedAddonSubtitle: AddonSubtitle?
     get() {
         val selectedId = selectedAddonSubtitleId ?: return null
@@ -212,7 +240,18 @@ internal fun PlayerScreenRuntime.refreshTracks() {
 private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTracks(
     preferredAudioTargets: List<String>,
 ) {
+    // A manual pick (including one restored from the track preference, which
+    // sets this flag) always stays; automatic selection never replaces it.
     if (isUserExplicitSubtitleSelection) return
+
+    val sourceKind = subtitleSourceKind
+    val isIptvSource = sourceKind == SubtitleSourceKind.IPTV
+    if (isIptvSource && selectedAddonSubtitleId != null) {
+        // IPTV add-on video starts with no external subtitle selected. The
+        // selection here is not manual (guard above), so clear it and fall
+        // through to embedded-only selection below.
+        disableAutomaticSubtitleSelection()
+    }
 
     val preferredSubtitleLanguage = normalizeLanguageCode(
         playerSettingsUiState.preferredSubtitleLanguage,
@@ -286,6 +325,8 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
         val bundledSource = normalizeSubtitleProviderAddonId(activeProviderAddonId) in
             setOf(CINEMANA_SUBTITLE_ADDON_ID, CEE_SUBTITLE_ADDON_ID)
         fun addonScore(subtitle: AddonSubtitle): Int {
+            // IPTV: an add-on subtitle never upgrades the automatic choice.
+            if (isIptvSource) return Int.MAX_VALUE
             val rank = targetRank(subtitle.language)
             if (rank == Int.MAX_VALUE) return Int.MAX_VALUE
             val lastResort = if (!bundledSource &&
@@ -305,9 +346,20 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
         val bestAddonScore = addonSubtitles
             .filter { !subtitleStyle.useForcedSubtitles || !addonSubtitleIsForced(it) }
             .minOfOrNull { addonScore(it) } ?: Int.MAX_VALUE
-        if (bestAddonScore >= currentScore) return
+        if (bestAddonScore >= currentScore) {
+            // IPTV settled on none/a lower tier before its embedded tracks
+            // were scanned: still allow a better embedded track to win.
+            val betterEmbeddedAvailable = isIptvSource &&
+                preferredSubtitleTargets.withIndex().any { (rank, target) ->
+                    rank < currentRank && subtitleTracks.any { track ->
+                        track.isForced == subtitleStyle.useForcedSubtitles &&
+                            subtitleTrackMatchesLanguage(track, target)
+                    }
+                }
+            if (!betterEmbeddedAvailable) return
+        }
         // Wait for the full addon list unless it already holds a primary-language subtitle.
-        if (isLoadingAddonSubtitles && bestAddonScore > 9) return
+        if (isLoadingAddonSubtitles && bestAddonScore > 9 && !isIptvSource) return
     }
 
     val selectedAudioTrack = audioTracks.firstOrNull { track -> track.index == selectedAudioIndex }
@@ -346,10 +398,10 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             trackVariant == normalizedTarget ||
                 SubtitleLanguageMatching.matchesLanguageCode(trackVariant, target)
         }
-        if (matchedTargetPosition > 0 && isLoadingAddonSubtitles) {
+        if (matchedTargetPosition > 0 && isLoadingAddonSubtitles && !isIptvSource) {
             return
         }
-        if (matchedTargetPosition > 0 && !isLoadingAddonSubtitles) {
+        if (matchedTargetPosition > 0 && (!isLoadingAddonSubtitles || isIptvSource)) {
             // Language-tier + source-aware provider policy: a primary
             // external add-on subtitle beats this secondary embedded track,
             // but a pinned bundled subtitle is only a last resort and does
@@ -361,6 +413,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
                 targets = selectionPlan.targets,
                 forcedOnly = selectionPlan.mode == SubtitleAutoSelectionMode.FORCED_ONLY,
                 selectedAudioTrack = selectedAudioTrack,
+                sourceKind = sourceKind,
             ) as? AutoSubtitleChoice.Addon)?.subtitle
             if (primaryAddonMatch != null) {
                 preferredSubtitleSelectionApplied = true
@@ -390,7 +443,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
     if (selectionPlan.mode == SubtitleAutoSelectionMode.FORCED_ONLY) {
         val requiredForcedTarget = selectionPlan.targets.firstOrNull() ?: return
         if (!hasScannedTextTracksOnce) return
-        if (isLoadingAddonSubtitles) {
+        if (isLoadingAddonSubtitles && !isIptvSource) {
             val currentTrack = subtitleTracks.firstOrNull { it.index == selectedSubtitleIndex }
             if (currentTrack != null && !currentTrack.isForced) {
                 disableAutomaticSubtitleSelection()
@@ -404,6 +457,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
                 targets = listOf(requiredForcedTarget),
                 forcedOnly = true,
                 selectedAudioTrack = selectedAudioTrack,
+                sourceKind = sourceKind,
             )
         } else {
             null
@@ -441,7 +495,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
     if (!hasScannedTextTracksOnce) return
     if (playbackSnapshot.isLoading) return
 
-    val addonMatch = if (isLoadingAddonSubtitles) {
+    val addonMatch = if (isLoadingAddonSubtitles && !isIptvSource) {
         null
     } else {
         selectAutoAddonSubtitle(
@@ -450,6 +504,7 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
             targets = selectionPlan.targets,
             forcedOnly = false,
             selectedAudioTrack = selectedAudioTrack,
+            sourceKind = sourceKind,
         )
     }
     if (addonMatch != null) {
@@ -463,8 +518,10 @@ private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTrack
         }
     } else if (!preferredSubtitleSelectionApplied) {
         disableAutomaticSubtitleSelection()
-        // Slower add-ons may still return a match, so only finish once loading is done.
-        preferredSubtitleSelectionApplied = !isLoadingAddonSubtitles
+        // Slower add-ons may still return a match, so only finish once loading
+        // is done. IPTV never auto-selects an add-on subtitle, so it settles
+        // on embedded/none without waiting for the add-on fetch.
+        preferredSubtitleSelectionApplied = !isLoadingAddonSubtitles || isIptvSource
     }
 }
 

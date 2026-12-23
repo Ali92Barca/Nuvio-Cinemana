@@ -967,3 +967,308 @@ settings Navigation Bar category after System (show/hide Friends/Live/Library/
 Downloads, size S/M/L, labels autoscale at one shared size, no truncation; Friends
 still requires Trakt linked + toggle); Settings-root Live TV / Show Friends / Friends
 rows removed (access via nav bar and Enhanced > Navigation Bar).
+
+
+---
+
+## Beta.10 merge record (2026-12-22, local only)
+
+- Clear folder: `D:\App Development\Nuvio-Cinemana-Mobile\` with `Source\upstream` (merged tree), `Source\integration` (version inputs/docs; sibling path `../integration` preserved), `Test\`, `Release\`, and this guide at root + `Source\`. Old folders (`Nuvio-Official-Test9`, `Nuvio-Cinemana-Mobile-Dev`) kept untouched until Ali confirms deletion with a sized inventory.
+- Base beta.9 `d800aa160` + Cinemana layer snapshot `79acea2e5` merged with official tag `1.1.0-beta.10` (`94be015`) = merge `ef5ab5653`, branch `cinemana-beta10-merge`, local only, no push/publish.
+- 7 conflicts resolved keeping both sides: HomeHeroSection (hero آ«ط¹ط±ط¶ ط§ظ„طھظپط§طµظٹظ„آ» restored), ClickableIncludingFlingStop (long-click + fling-stop), FoldControls (scene-skip + subtitle long-click), PlayerControlActions (selected + onLongClick, live external audio params), PlayerScreenRuntimeUi (source/Gemini subtitle selection + beta.10 SubtitleSyncPanel), SubtitleModal (sync panel on selected add-on row, Gemini long-press elsewhere), Version.xcconfig (ours).
+- Test update identity: package `com.ali92barca.nuvio`, same debug.keystore signing, versionName 1.0.1 / versionCode 101 (installs over published 1.0.0/100, data preserved). Future release assets keep stable version-free names incl. `Nuvio-Cinemana-arm64-v8a.apk` for Downloader code 2769148.
+- PiP: already in official Android (PlayerPictureInPictureManager); verify button exits to floating window after merge. iPhone PiP remains second wave.
+- Additions round after Ali trials merge build: full ball button like TV (station choice, original audio, single signed offset slider, auto sync with visible 60/60 capture/result, saved per channel+station pair, silent 509/407 recovery, buffer kept muted inside Live TV), external-audio section removed from main audio-tracks button (ball button only), Live buffer improvement, negative = picture delay.
+- Gemini key save bug root cause: `AiAssistantSettingsStorage.initialize(context)` is never called, so `persistGeminiTranslationKey` returns false (آ«طھط¹ط°ظ‘ط± ط­ظپط¸ ط§ظ„ظ…ظپطھط§ط­آ»). Fix in additions round: initialize at app start + lazy initialize in persist + visible failure reason. Never print/ask key value.
+- Every version (mobile/TV/iPhone/future) keeps its own updated linking guide with hook points; merges adapt only new changes.
+- Parity/additions checklist (Ali, 2026-12-22): subtitle rules exactly as TV last update â€” IPTV add-on video starts with no external subtitle (burned-in), embedded may auto-select, manual choice stays; Cinemana source â†’ Cinemana subtitle, CEE â†’ CEE subtitle (both ways, list order Cinemana/CEE first, Gemini translation long-press); external add-on â†’ external subtitles with embedded/language tiers. IPTV add-on/Live behavior same as TV defaults. Test all before additions build.
+- Batch season download improvements (Ali screenshots, 170 selected): Arabic UI; range/unwatched/not-downloaded selection; skip downloaded; one provider+quality choice for batch with per-episode fallback; subtitle rules per source; total size/storage estimate; queue pause/resume/retry-failed; concurrency limit; per-episode progress/status. Provider/quality sheet: full wrapping description (provider, quality, size, cached, source/tags, seeds), no truncation/clipping of title or filter icon, Arabic labels, clear selection.
+- Gate: after merge checks, STOP before building modifications; report to Ali for go-ahead/notes first.
+- Batch subtitle step: first option آ«ط¨ط¯ظˆظ† طھط±ط¬ظ…ط© ط®ط§ط±ط¬ظٹط©آ», then external subtitle source/add-on+language applied per episode (progressive results, favorite languages/Arabic), subtitle beside video, subtitle failure never loses video; full source description incl. Arabic presence. Queue: automatic scheduled, exactly one concurrent download, next starts automatically, pause/resume/retry-failed, survives app restart.
+
+---
+
+## Modifications round record (2026-12-22, local only, 1.0.2/102)
+
+Ali approved starting modifications after the beta.10 merge test. Hooks added/changed — keep these wired on future merges (code compiling but unreachable in UI = missing):
+
+- **Ball button (Live external audio)**: `LiveExternalAudio.kt` (Arabic dialog: station/original, single signed slider ±120s, auto-sync visible 60/60 capture+result, first clear reading applies then narrow correction, 2-min drift), `LiveExternalAudioSync.kt` (pure matcher/policy ported from TV, no absolute-confidence floor), android `LiveExternalAudio.android.kt` session (warm muted buffer inside Live TV, zero on leave, no auto-start, silent 509/407 recovery never restoring original/zeroing/showing code, saved offset per channel+station hashed pair), `LiveAudioCaptureSink.kt`, `PlayerEngine` `isLiveTv` (live tunneling off, PCM while station active, direct buffer no long startup), ball icon in `PlayerControls`/`FoldControls`, `LiveExternalAudioSectionEffect()` in `LiveTvScreen`. External audio lives ONLY in ball dialog; main audio-tracks modal has no external section. Negative offset = picture delay (seek-back in DVR window else calculated pause-hold; approximate on non-seekable streams). Auto-sync capture needs ExoPlayer main engine; MPV shows explicit Arabic reason.
+- **PiP button**: `rememberEnterPictureInPicture()` expect (Android actual, iOS null = second wave) + button in player controls; manifest PiP + auto-enter already official.
+- **Subtitle rules (TV parity)**: `SubtitleSourceOrdering.kt` `SubtitleSourceKind` classifier (Cinemana/CEE/IPTV/EXTERNAL): IPTV add-on video starts with no external subtitle (burned-in), embedded may auto-select, manual stays; Cinemana→Cinemana, CEE→CEE source-matched; external add-on→external with embedded/language tiers; Cinemana/CEE pinned first, default only on source match. Wired in `PlayerScreenRuntimeTrackActions` + `PlayerRuntimeAutoSync`; tests in `SubtitleSourceOrderingTest`/`PlayerSubtitleRestoreTest`.
+- **Gemini key save**: `AiAssistantSettingsStorage.initialize` now called in `MainActivity` + lazy `ensureInitialized` + commit/read-back verify with visible Arabic failure reason (`GeminiPhoneSetup`, `AiAssistantSettingsPage`). Never print/ask key value.
+- **Batch season download**: `BatchDownloadLogic.kt` + Arabic `EpisodeDownloadFlowSheet` (select/range/unwatched/not-downloaded, skip downloaded), source+quality once applied per episode with ranked fallback, full source description via `StreamCard` + detail lines incl. Arabic subtitle presence (no truncation), subtitle step before enqueue («بدون ترجمة خارجية» first, then source-matched/external add-on+language per episode, beside video, failure keeps video), persisted one-at-a-time automatic queue in episode order (pause/resume/retry-failed, survives restart), 0 B stall watchdog (phase/speed/%/ETA, connect/stall timeout → retry → fallback source → Arabic reason, queue continues). Queue runner is in-app; next-episode resolving resumes on app open, persisted state is not lost.
+- **Merge test fixes**: `AddonManifestParser` ignores malformed entries instead of crashing; `HomeHeroSection` default `showDetailsButton=false` (HomeScreen passes Ali's setting, «عرض التفاصيل» stays); `ContinueWatchingEnrichmentCache` cleans live rows once at decode.
+- Identity: package `com.ali92barca.nuvio`, same debug.keystore signing, 1.0.2/102 installs over 1.0.1/101 and 1.0.0/100 preserving data. No push/publish; test APK via Drive only.
+
+---
+
+## Fixes round record (2026-12-22, local only, 1.0.3 Test 2 / versionCode 103)
+
+Ali's 1.0.2 trial notes. Hooks — keep wired on future merges:
+
+- **Icon**: the red default icon image misspelled "NOVEU" replaced with the
+  corrected red "NUVIO" image in all 17 identical copies: launcher
+  `ic_cinemana_tv.png` (5 densities), splash `ic_cinemana_tv_splash*.png`
+  (6), in-app previews `app_icon_enhanced_preview.png` + `app_icon_*.png`
+  variants (6). Verify by hash: no copy of the old image may remain.
+- **Test label on release-type builds**: pass `-Pnuvio.test.number=N` —
+  `androidApp/build.gradle.kts` (app_name resValue + versionName) and
+  `composeApp/build.gradle.kts` (About `displayAppVersionName`) show
+  "Nuvio Cinemana Test N" / "x.y.z Test N". Public releases pass nothing.
+  This round: 1.0.3 Test 2 / 103 (Version.xcconfig), same package/signing.
+- **AniList/MAL OAuth** (`AnimeTrackingRepository`, `AnimeTrackingApi`):
+  research (official docs + Mihon/TMSync/Dantotsu) — AniList implicit
+  `response_type=token` is reported removed (2026, unsupported_grant_type);
+  correct flow is authorization code + client secret (no PKCE at AniList),
+  token in fragment only for implicit. MAL: code + PKCE **plain only**
+  (S256 fails), form-urlencoded exchange, `redirect_uri` must match
+  authorize exactly, public (Android/Other) apps have no secret.
+  Our bugs were: neither authorize sent `redirect_uri` (provider fell back
+  to the registered redirect, possibly another install's
+  `nuvioenhanced://` scheme, so the callback never reached this app);
+  AniList `state` was required strictly although AniList does not echo it;
+  token-exchange errors were swallowed (silent "disconnected").
+  Fix: explicit `redirect_uri` both, MAL `code_challenge_method=plain` +
+  `redirect_uri` in exchange (+ secret only if configured), AniList code
+  flow when `ANILIST_CLIENT_SECRET` is configured else implicit fallback,
+  AniList missing-state accepted while a login is pending (mismatch still
+  rejected, MAL stays strict), provider error code/HTTP status surfaced in
+  UI. Registered redirects must be exactly
+  `nuviocinemana://auth/anilist` and `nuviocinemana://auth/mal` in the
+  providers' developer settings (Ali's step if not already); AniList code
+  flow additionally needs `ANILIST_CLIENT_SECRET` in local.properties
+  (entered by Ali locally, never in chat).
+- **External-audio M3U import**: picker result was dropped —
+  `MainActivity.onActivityResult` never routed to
+  `NuvioEnhancedBackupFileBridge.handleActivityResult`. Routed now (+
+  unbind on destroy); Arabic success with station count / clear failure
+  reason in `LiveExternalAudioSettings`. Same route also fixes backup
+  import/export pickers.
+- **Batch download crash on "التالي"**: LazyColumn key
+  `provider:quality:label` repeats across source variants that differ only
+  in description/url/hash (dedupe identity is `batchSourceKey()`), crashing
+  the sheet when options arrived. Keys now index+`batchSourceKey()` in
+  `EpisodeDownloadFlowSheet` + `PendingSourceChoiceSheet`; provider/episode/
+  auto-status lists keyed with index too. Source choice still once for the
+  whole batch, per-episode same provider/group with ranked fallback.
+- **Replace already-downloaded**: single download (`StreamsScreen`) now
+  asks «أكو حلقة محملة… تريد تستبدلها؟» before starting when
+  `DownloadsRepository.hasCompletedDownload` is true; replacement only on
+  confirm. Batch flow keeps skipping downloaded episodes.
+- **Gemini subtitle translation** (`GeminiSubtitleAction.android`):
+  translation was saved but never auto-selected (attached only if already
+  selected) and requests were dropped when the requested subtitle was not
+  yet the selected one. Now: request resolves the subtitle directly,
+  first batch auto-selects the Gemini subtitle and attaches it, grows
+  progressively in background while the video plays, success toast at
+  100%, failure toast with reason, leaving the video cancels translation
+  (checkpoint kept), selecting the Gemini subtitle again (any video)
+  resumes from the checkpoint. Settings (`GeminiPhoneSetup.android`)
+  lists saved translations as «مكتملة 100%» or «قيد الترجمة N%» with
+  per-item delete + confirm (plus existing delete-all).
+
+- **Test 2 hardening (same round)**: sidecar/libass subtitle loader reads
+  `file://` locally (`loadSubtitleBody`) so Gemini translations display on
+  ExoPlayer; AutoSync attaches local subtitle files directly instead of
+  HTTP-downloading them; Gemini long-press reachable in Enhanced style and
+  on the selected row (dialog offers translate + «مزامنة» sync panel);
+  source fetch passes subtitle headers; external-audio settings wrapped in
+  Column (no overlap) with loading status; batch identity keeps season 0
+  (specials) so completed S0 is never silently replaced; batch provider
+  matching normalizes addon id forms.
+
+- **Test 3 (1.0.4/104) queue start delay + episode notifications**: batch
+  jobs created via `DownloadsRepository.queuePendingSourceSearch` are due
+  immediately (`nextAttemptAtEpochMs = now` when `batchId != null`); the
+  5-minute `SOURCE_SEARCH_RETRY_DELAYS_MS` applies only to standalone
+  pending source searches. `loadFromDisk` normalizes saved never-attempted
+  batch jobs to due-now so an existing queue runs after updating without
+  recreating it (attempted jobs keep retry backoff). The batch runner
+  (`EpisodeDownloadCoordinator.ensureBatchRunner`) is event-driven via a
+  conflated wake channel signalled on enqueue/completion/failure/pause/
+  resume/load — no polling gap between episodes; it parks while paused or
+  empty and only the user pause (`batchQueuePaused`) holds it. Queue card
+  (`DownloadsScreen.PendingShowRow`) shows the automatic state and offers
+  resume only when paused. Per-episode finish alerts:
+  `DownloadsRepository.notifyEpisodeFinished` → system notification via
+  `DownloadsLiveStatusPlatform.onEpisodeFinished` (Android channel
+  `downloads_finished`, IMPORTANCE_DEFAULT, series + S/E, failure reason)
+  plus an in-app toast always, so denial/off still surfaces; notification
+  permission is requested at batch enqueue via
+  `EpisodeReleaseNotificationPlatform.requestAuthorization()`. Progress
+  line LTR segments (sizes/percent/speed/ETA) are wrapped with
+  `ltrIsolate()` (U+2066/U+2069) in `DownloadRows.activeStatusText` so
+  they do not interleave with Arabic text.
+- **Test 3 subtitle-choice design (Ali 2026-12-23)**: both the batch step
+  (`BatchSubtitleChoiceContent`) and the single-episode sheet
+  (`DownloadSubtitlePickerSheet`, from `StreamsScreen`) show, top to
+  bottom: embedded-subtitle info line for the chosen source
+  (`embeddedSubtitleInfoText` + `streamEmbeddedSubtitleLanguages` in
+  `BatchDownloadLogic.kt` — explicit favorite language only, all embedded
+  languages when no favorite, «لا توجد ترجمة مضمنة» when none, auto mode
+  says it depends on each episode's source), then «إضافة ترجمة خارجية»
+  checkbox — checked reveals external options (source-matched first, then
+  add-on+language groups; auto-selects source-matched or first external),
+  unchecked hides them and downloads video only; external subtitles are
+  fetched only while checked. «بدء التحميل» stays fixed at the bottom in
+  both states (batch bottom row; single sheet button). Choice once applies
+  to every episode; subtitle saved beside the video with the same basename
+  in internal/MediaStore/SAF paths (`DownloadSubtitleStorage.android`);
+  subtitle failure never loses the video.
+- **Test 3 subtitle-save retry + reason**: `DownloadSubtitles.prepare`
+  now retries automatically 3 attempts (2s/5s backoff, 30s fetch timeout)
+  via `prepareWithReason`, classifying fetch timeout/empty/unparseable/
+  write failure into a clear Arabic reason shown on the completed item;
+  after video completion the repository auto-retries before surfacing any
+  failure, and the subtitle-retry button re-fetches only missing subtitles
+  (manifest-based) without re-downloading the video.
+- **Test 3 offline playback hang**: downloaded `file://`/`content://`
+  sources bypass the VOD cache (`useVodCacheForSource(localFile=…)`,
+  `isLocalPlaybackSourceUrl`) — wrapping a local file in the HTTP-oriented
+  cache stalled playback. Sidecar loader (`loadSubtitleBody`) reads
+  `content://` subtitles beside the episode through the ContentResolver
+  instead of HTTP. Code-only diagnosis (no device logcat); Ali's device
+  trial is decisive.
+- **Test 3 AniList/MAL OAuth**: client IDs present locally (presence/
+  fingerprint checked, values never printed); no client secrets in local
+  configuration. AniList implicit grant is dead (`unsupported_grant_type`),
+  so authorize always uses `response_type=code`; without
+  `ANILIST_CLIENT_SECRET` in `local.properties` the app shows a clear
+  Arabic message instead of opening a failing page — Ali adds the secret
+  himself locally (never in chat). MAL/AniList authorize redirect uses the
+  registered `nuvioenhanced://auth/{mal,anilist}` scheme (same as
+  Trakt/Simkl; sending unregistered `nuviocinemana://` made MAL reject
+  with a Basic Auth popup); manifest listens on both schemes so callbacks
+  reach this install. MAL PKCE plain + redirect in both requests unchanged.
+- **Test 3 Gemini long-press silence**: request now toasts immediately at
+  the press («جارٍ بدء ترجمة Gemini…» / clear reason if the current video
+  is unknown), the long-press dialog fires translate before row selection
+  (selection churn could swallow the request), and every early exit in
+  `GeminiSubtitleAction` (already running, resume with no source, complete)
+  shows a visible reason instead of returning silently.
+- **Test 3 ball dialog = TV pattern**: `LiveExternalAudioBallDialog`
+  rebuilt like the screens build's `ExternalAudioDialog` — translucent
+  dark card anchored bottom-end, LTR, station-card column (original audio
+  first, accent fill + ✓ when selected, buffer/countdown/saved-offset
+  status below) + adjustment column (sync value + helper, one signed
+  ±120 s slider, fine ±0.1 s step cards, ±5 s step cards, auto-sync
+  button + reset card, 60/60 capture progress + result, volume −/+ and
+  slider), adapted to touch. Same callbacks/state; no behaviour change.
+
+## Test 5 (1.0.6 Test 5 / versionCode 106) — 2026-12-23
+
+- Ball/external-audio dialog rebuilt from scratch exactly like Ali's approved mockup: dark translucent bottom-right card, «التعليق الخارجي» title with wave icon + red underline + X top-left, right «مصدر الصوت» column (original audio card with speaker + radio, selected station red frame + red check + «متصل» dot, other stations empty radio), adjustment column (sync value red-framed, red -120/+120 slider with value bubble, one row of 5 buttons right-to-left +5 / +0.1 / round red pause / -0.1 / -5 with small s, red «مزامنة تلقائية» + «تصفير», volume slider with percent, footer «يتم تطبيق التعديل فوراً على الصوت الخارجي»). Pause now stops audio and counts the paused duration as offset (counter shown while paused; on resume the duration is added to the offset and saved per channel+station pair). Sync behaviour unchanged (60/60 fingerprint, per-pair save, silent recovery). Files: LiveExternalAudio.kt, LiveExternalAudio.android.kt.
+- Batch queue episodes move down into «التحميلات الجارية والقائمة» automatically from queue creation without pressing resume (DownloadsScreen.kt).
+- AniList client ID + secret re-entered together via desktop Add-AniList-Secret.bat (hidden entry; old ID mismatched new secret = invalid_client). Verified by fingerprint only.
+- Tests: 3452, 11 known baseline failures, zero new. Build: assembleFullRelease -Pnuvio.test.number=5 (Sentry mapping upload excluded), 4 architectures, package com.ali92barca.nuvio, signing 6ba68794...19eda verified from APK. Local only, no push/publish.
+## Test 6 (1.0.7 Test 6 / versionCode 107) - 2026-12-23
+
+- AniList settings card hidden (UI only, Ali: leave it for now, restore
+  later when linking is fixed). Code, keys and card composable stay intact;
+  restoring is uncommenting the AniList AnimeTrackingProviderCard block in
+  TrackingProviderCards.kt. MAL/Trakt/Simkl unchanged. AniList still returned
+  invalid_client in Test 5 despite ID+secret re-entry.
+- Batch queue prepares every episode together, stopped, while the first
+  downloads (runner no longer parks behind a running download in
+  DownloadSourceResolver.runBatchQueue; enqueue admits later episodes as
+  Waiting, exactly one transfer at a time in queue order). All episodes show
+  artwork and info from creation; the waiting-episode card below is removed
+  - QueueEpisodeRow is now a plain row with DownloadThumbnail + show title +
+  episode/status + pause/resume/cancel under the queue card
+  (PendingEpisodeDownload.landscapeArtwork in DownloadDisplay.kt).
+- External subtitle no longer downloads twice: subtitleMimeType now returns
+  application/x-subrip for .srt (text/plain made MediaStore append .txt,
+  giving <episode>.srt.txt, the exact-name lookup missed it and retries
+  wrote <episode>.srt (1).txt). Legacy .srt.txt/(n).txt siblings are
+  recognised as the same file (DownloadSubtitleStorage.android.kt) and by
+  offline subtitle discovery (DownloadSubtitles.localSubtitles). One
+  <episode>.srt beside the video.
+- Ball dialog smaller (max 540dp / 72% width, station list 168dp,
+  adjustment scroll 320dp) and more transparent (alpha 0.88 -> 0.78), same
+  approved mockup design; pause-counts-as-offset confirmed working by Ali.
+  Also confirmed in Test 5: per-episode completion notification, downloaded
+  playback, Gemini translation. Auto-sync real-stream trial still pending.
+- Tests: 3452, 11 known baseline failures, zero new. Build:
+  assembleFullRelease -Pnuvio.test.number=6, package com.ali92barca.nuvio,
+  signing 6ba68794...19eda verified from APK. Local only, no push/publish.
+
+## Test 7 (1.0.8 Test 7 / versionCode 108) - 2026-12-23
+
+- Ball dialog placement/scale fix (Ali trial of Test 6: window must be on
+  the left, shorter, and everything inside must shrink by the same factor
+  as the window so the mockup scale stays exact - Test 6 only shrank the
+  window and left buttons/stations/text big and squeezed). Dialog now sits
+  physical bottom-left (Ltr wrapper + BottomStart regardless of app RTL)
+  and scales uniformly via LocalDensity: design size 640x460dp, card takes
+  at most 58% of width and 82% of height, scale capped at 0.80; every dp
+  and sp inside (station cards, step buttons, sliders, text) shrinks by
+  the same factor. Original design heights restored (station list 252dp,
+  adjustment scroll 460dp) because they now scale with the card. Same
+  approved mockup design, alpha 0.78 transparency, pause-counts-as-offset
+  unchanged (LiveExternalAudio.kt LiveExternalAudioBallDialog).
+- Ali confirmed everything else in Test 6 تمام, including queue preparing
+  all episodes together with artwork rows.
+- Tests: 3452, 11 known baseline failures, zero new. Build:
+  assembleFullRelease -Pnuvio.test.number=7 (Sentry mapping upload
+  excluded), 4 architectures, package com.ali92barca.nuvio, signing
+  6ba68794...19eda verified from APK, arm64 90672208 bytes,
+  SHA-256 8b1497f79aa8240e20a680ee27a93f55d1fdb8d053a7ae89dcf3696a2bf5f69b.
+  Local only, no push/publish.
+## Release candidate 1.1.0 / 109 (2026-12-23, local trial, not published)
+
+- Version source is `iosApp/Configuration/Version.xcconfig` (`MARKETING_VERSION=1.1.0`, `CURRENT_PROJECT_VERSION=109`); build `assembleFullRelease` with NO `-Pnuvio.test.number` so label/versionName/About stay clean (no Test). Package `com.ali92barca.nuvio`, signing cert `6ba68794...19eda` (debug.keystore), installs over Test 7 (108) and published 1.0.0 (100) preserving data. Sentry mapping upload excluded (`-x uploadSentryProguardMappingFullRelease`).
+- Guest entry already existed and was left unchanged: AuthScreen secondary button (Arabic: continue without account, `compose_auth_continue_without_account`) calls `AuthRepository.signInAnonymously()` (local UUID, no network); AppGate shows AuthScreen when Unauthenticated, so it is visible on first run.
+- Ball dialog step buttons (`MockupStepButton` in `LiveExternalAudio.kt`): number and `s` on ONE line at 13sp, `maxLines=1`, so the unit no longer drops under the number.
+- Stable version-free asset names staged in `Release\1.1.0\`: `Nuvio-Cinemana-arm64-v8a.apk` (Downloader code 2769148), `-armeabi-v7a`, `-x86`, `-x86_64`. Publish only after Ali trials and approves, together with the iPhone build from this same tree.
+- Tests: 3452, 11 known baseline failures, zero new. arm64 90672116 bytes, SHA-256 7719326d3e533c131326a3daf8dd88dd892d169f093d4fa64b78ccce7362c261.
+
+## iPhone from 1.1.0 / 109 (2026-12-23, Ali approved, publish together later)
+
+- Base: approved mobile release candidate 1.1.0/109 (local commit 8633fe10e
+  on Ali's PC, `D:\App Development\Nuvio-Cinemana-Mobile\Source\upstream`),
+  which already contains the beta.10 merge and every mobile modification.
+  Most of them are commonMain, so they transfer directly: ball dialog
+  (exact approved mockup, bottom-left, uniform scale, transparency,
+  pause-counts-as-offset, one-line step buttons), hidden AniList card,
+  download queue preparing all episodes together with artwork rows and no
+  waiting card, single `.srt` external subtitle, IPTV/Cinemana/CEE
+  subtitle rules, Arabic batch season download with full descriptions and
+  subtitle choice, per-episode completion notification, MAL linking,
+  guest entry. Unified identity/progress is commonMain; iOS persistence of
+  learned routes/aliases is in `WatchProgressStorage.ios.kt`
+  (NSUserDefaults, same keys as Android) — never regress it to a stub.
+- iOS-only hooks to re-apply on every merge (fail loudly if missing):
+  1. Cinemana/CEE port: `composeApp/src/iosMain/kotlin/com/nuvio/android/`
+     (near-verbatim androidMain providers) + `org/json` shim over
+     kotlinx.serialization. The shim companion is `JSONObject.Null`, NEVER
+     `NULL` (C macro in generated ComposeApp.h breaks the Swift stage).
+     `AddonPlatform.ios.kt` wires bundled add-ons + httpGetText intercept.
+  2. `ProviderSceneTimings.ios.kt` real scene-skip,
+     `BuiltinPosterSettings.ios.kt` Arabic posters/Wikidata,
+     `HomeTraktFriendsPlatform.ios.kt` Trakt friends.
+  3. Identity: bundle `com.ali92barca.nuvio` (+ `.DownloadsWidgetExtension`)
+     in `iosApp/Configuration/Config.xcconfig` and `project.pbxproj`,
+     display name Nuvio Cinemana, version from `Version.xcconfig`
+     (1.1.0/109), URL scheme `nuviocinemana`. AppIcon is Ali's red NUVIO
+     image (1024 PNG), not the blue/purple one.
+  4. `composeApp/build.gradle.kts`: `local.properties` is an optional file
+     collection (CI without the secret generates empty defaults);
+     tracker client-ID validation applies to Android release/test only,
+     never to iOS CI tasks; `iospower` cinterop + `IOPowerBridge.h/.m`.
+  5. External audio iOS actual: `LiveExternalAudio.ios.kt` AVPlayer
+     station session (saved per-pair offset, silent same-URL recovery,
+     parked muted inside Live TV, zeroed on leaving, pause counts as
+     offset). Fingerprint auto-sync needs channel capture the iOS bridge
+     does not expose — it shows an Arabic reason, manual works. Ball host
+     and button are NOT gated by `isIos` in `PlayerScreenRuntimeUi.kt`.
+  6. Per-episode download notification: `DownloadsLiveStatusPlatform.ios.kt`
+     `onEpisodeFinished` via UNUserNotificationCenter.
+- Build: GitHub Actions `ios-test-build.yml` on branch `ios-cinemana-cee`,
+  Debug first (90-min cap), unsigned IPA artifact for Ali to sign himself.
+  Workflow timeout on the branch is Release 180 / Debug 90 — the connector
+  cannot push workflow files, so never overwrite it from a tree copy.
+  `NUVIO_LOCAL_PROPERTIES_BASE64` stays unset until Ali adds it himself;
+  Supabase/TMDB defaults stay empty until then. Publish nothing until Ali
+  trials the IPA; Android + iPhone publish together.
+- Downloads stay in the app-default folder (Ali's decision); no external
+  download folder on iOS.

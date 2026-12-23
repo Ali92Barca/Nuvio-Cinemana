@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,7 +37,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.SportsSoccer
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -124,6 +126,7 @@ internal fun PlayerControlsShell(
     onResizeModeClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onSubtitleClick: () -> Unit,
+    onSubtitleLongClick: () -> Unit = {},
     onAudioClick: () -> Unit,
     onVideoSettingsClick: (() -> Unit)? = null,
     onSourcesClick: (() -> Unit)? = null,
@@ -147,6 +150,12 @@ internal fun PlayerControlsShell(
     gestureController: PlayerGestureController? = null,
     onWake: () -> Unit = {},
 ) {
+    // PiP button: shown only when the platform hook is non-null (Android);
+    // tapping it exits to the floating window.
+    val enterPictureInPicture = rememberEnterPictureInPicture()
+    val onPictureInPictureClick: (() -> Unit)? = enterPictureInPicture?.let { enter ->
+        { enter(); Unit }
+    }
     if (foldLayout) {
         FoldControls(
             title = title,
@@ -171,7 +180,10 @@ internal fun PlayerControlsShell(
             onScrubChange = onScrubChange,
             onScrubFinished = onScrubFinished,
             onSubtitleClick = onSubtitleClick,
+            onSubtitleLongClick = onSubtitleLongClick,
             onAudioClick = onAudioClick,
+            onLiveExternalAudioClick = onLiveExternalAudioClick,
+            onPictureInPictureClick = onPictureInPictureClick,
             onSourcesClick = onSourcesClick,
             onEpisodesClick = onEpisodesClick,
             onChaptersClick = onChaptersClick,
@@ -357,6 +369,7 @@ internal fun PlayerControlsShell(
                     onResizeModeClick = onResizeModeClick,
                     onSpeedClick = onSpeedClick,
                     onSubtitleClick = onSubtitleClick,
+                    onSubtitleLongClick = onSubtitleLongClick,
                     onAudioClick = onAudioClick,
                     onSourcesClick = onSourcesClick,
                     onEpisodesClick = onEpisodesClick,
@@ -364,6 +377,7 @@ internal fun PlayerControlsShell(
                     onQualityClick = onQualityClick,
                     onChannelsClick = onChannelsClick,
                     onLiveExternalAudioClick = onLiveExternalAudioClick,
+                    onPictureInPictureClick = onPictureInPictureClick,
                     chapters = chapters,
                     onChaptersClick = onChaptersClick,
                     modifier = Modifier
@@ -412,6 +426,7 @@ internal fun PlayerControlsShell(
                         metrics = metrics,
                         resizeMode = resizeMode,
                         onSubtitleClick = onSubtitleClick,
+                        onSubtitleLongClick = onSubtitleLongClick,
                         onAudioClick = onAudioClick,
                         onSourcesClick = onSourcesClick,
                         onEpisodesClick = onEpisodesClick,
@@ -427,6 +442,7 @@ internal fun PlayerControlsShell(
                         onQualityClick = onQualityClick,
                         onChannelsClick = onChannelsClick,
                         onLiveExternalAudioClick = onLiveExternalAudioClick,
+                        onPictureInPictureClick = onPictureInPictureClick,
                         onInteraction = onInteraction,
                     )
                 }
@@ -766,6 +782,7 @@ private fun ProgressControls(
     onResizeModeClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onSubtitleClick: () -> Unit,
+    onSubtitleLongClick: () -> Unit,
     onAudioClick: () -> Unit,
     onSourcesClick: (() -> Unit)? = null,
     onEpisodesClick: (() -> Unit)? = null,
@@ -773,6 +790,7 @@ private fun ProgressControls(
     onQualityClick: (() -> Unit)? = null,
     onChannelsClick: (() -> Unit)? = null,
     onLiveExternalAudioClick: (() -> Unit)? = null,
+    onPictureInPictureClick: (() -> Unit)? = null,
     chapters: List<PlayerChapter> = emptyList(),
     onChaptersClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -829,12 +847,20 @@ private fun ProgressControls(
                         label = stringResource(Res.string.compose_player_subs),
                         painter = subtitlesPainter,
                         onClick = onSubtitleClick,
+                        onLongClick = onSubtitleLongClick,
                     )
                     PlayerActionPillButton(
                         label = stringResource(Res.string.compose_player_audio),
                         painter = audioPainter,
                         onClick = onAudioClick,
                     )
+                    if (onPictureInPictureClick != null) {
+                        PlayerActionPillButton(
+                            label = "نافذة عائمة",
+                            icon = Icons.Rounded.PictureInPictureAlt,
+                            onClick = onPictureInPictureClick,
+                        )
+                    }
                     if (onQualityClick != null) {
                         PlayerActionPillButton(
                             label = qualityLabel?.takeIf { it.isNotBlank() } ?: "Quality",
@@ -844,7 +870,7 @@ private fun ProgressControls(
                     if (onLiveExternalAudioClick != null) {
                         PlayerActionPillButton(
                             label = stringResource(Res.string.live_tv_external_audio),
-                            icon = Icons.Rounded.GraphicEq,
+                            icon = Icons.Rounded.SportsSoccer,
                             onClick = onLiveExternalAudioClick,
                         )
                     }
@@ -1116,11 +1142,18 @@ private fun PlayerActionPillButton(
     onClick: () -> Unit,
     icon: ImageVector? = null,
     painter: Painter? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                },
+            )
             .padding(horizontal = 12.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,

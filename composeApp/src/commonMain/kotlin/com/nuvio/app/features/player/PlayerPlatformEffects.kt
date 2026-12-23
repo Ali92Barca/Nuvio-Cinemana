@@ -42,6 +42,14 @@ expect fun ManagePlayerPictureInPicture(
 expect fun rememberIsInPictureInPicture(): Boolean
 
 /**
+ * Returns an action that puts the playing video into the floating
+ * picture-in-picture window, or null when PiP is unavailable on this
+ * platform/device. For the player-controls PiP button.
+ */
+@Composable
+expect fun rememberEnterPictureInPicture(): (() -> Boolean)?
+
+/**
  * Key of the output media audio plays on (speaker, wired or Bluetooth headphones…), updated when
  * the output changes. Null while [enabled] is false or when the platform cannot tell.
  */

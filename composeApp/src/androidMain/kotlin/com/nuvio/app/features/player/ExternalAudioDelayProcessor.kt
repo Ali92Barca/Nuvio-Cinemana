@@ -11,6 +11,9 @@ internal class ExternalAudioDelayProcessor(private val offsetMs:()->Int):BaseAud
     private var position=0
     private var bytesPerMs=0.0
     private var frameSize=1
+    @Volatile private var filledBytes=0L
+    /** PCM history already in the ring, for the delayed-audio countdown. */
+    fun filledMs():Long=if(bytesPerMs>0)(filledBytes/bytesPerMs).toLong() else 0L
     override fun onConfigure(inputAudioFormat:AudioProcessor.AudioFormat):AudioProcessor.AudioFormat =
         if(inputAudioFormat.encoding==C.ENCODING_PCM_16BIT)inputAudioFormat else AudioProcessor.AudioFormat.NOT_SET
     override fun onFlush(){
@@ -18,7 +21,7 @@ internal class ExternalAudioDelayProcessor(private val offsetMs:()->Int):BaseAud
         frameSize=inputAudioFormat.channelCount*2
         bytesPerMs=inputAudioFormat.sampleRate*frameSize/1000.0
         val size=(bytesPerMs*120_000).toLong().coerceAtMost(64L*1024*1024).toInt()
-        ring=ByteArray(size/frameSize*frameSize+frameSize);position=0
+        ring=ByteArray(size/frameSize*frameSize+frameSize);position=0;filledBytes=0L
     }
     override fun queueInput(inputBuffer:ByteBuffer){
         if(!inputBuffer.hasRemaining())return
@@ -41,7 +44,8 @@ internal class ExternalAudioDelayProcessor(private val offsetMs:()->Int):BaseAud
             }
             position=(position+count)%ring.size
         }
+        filledBytes=minOf(ring.size.toLong(),filledBytes+output.remaining())
         output.flip()
     }
-    override fun onReset(){ring=ByteArray(0);position=0}
+    override fun onReset(){ring=ByteArray(0);position=0;filledBytes=0L}
 }

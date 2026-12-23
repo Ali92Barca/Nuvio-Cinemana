@@ -41,6 +41,50 @@ enum class DownloadPreferredQuality(val resolution: Int?) {
     Q360(360),
 }
 
+/** Visible phase of a transfer, so a 0 B item says what it is actually doing. */
+@Serializable
+enum class DownloadTransferPhase {
+    Waiting,
+    Resolving,
+    Connecting,
+    Downloading,
+    Retrying,
+    Stalled,
+    Paused,
+    Completed,
+    Failed,
+}
+
+@Serializable
+enum class BatchSubtitleMode {
+    /** «بدون ترجمة خارجية» — no external/source subtitle is saved at all. */
+    None,
+
+    /** Subtitle from the same provider as the video (Cinemana→Cinemana, CEE→CEE). */
+    SourceMatched,
+
+    /** One external subtitle add-on + language, re-resolved for every episode. */
+    ExternalAddon,
+}
+
+/**
+ * The subtitle choice made once for a whole batch, before anything downloads.
+ * Persisted on every queued job/item so it survives an app restart and is
+ * applied per episode (each episode resolves its own subtitle file).
+ */
+@Serializable
+data class BatchSubtitleChoice(
+    val mode: BatchSubtitleMode = BatchSubtitleMode.None,
+    val addonId: String? = null,
+    val addonName: String? = null,
+    val language: String? = null,
+    val displayName: String? = null,
+) {
+    companion object {
+        val NONE = BatchSubtitleChoice()
+    }
+}
+
 @Serializable
 enum class PendingSourceSearchStatus {
     Searching,
@@ -77,7 +121,19 @@ data class PendingEpisodeDownload(
     val attemptCount: Int = 0,
     val manualChoicePrompted: Boolean = false,
     val status: PendingSourceSearchStatus = PendingSourceSearchStatus.Searching,
+    /** Non-null when this pending entry is a scheduled batch-queue job. */
+    val batchId: String? = null,
+    /** Global queue order; the batch runner always takes the smallest first. */
+    val queueSequence: Long = 0L,
+    val subtitleChoice: BatchSubtitleChoice? = null,
+    /** Auto-select batches: preferred quality height (null = best). */
+    val preferredQualityHeight: Int? = null,
+    /** Arabic reason for the last failed attempt, shown in the queue. */
+    val lastError: String? = null,
+    /** Paused by the user from the queue details page; runner skips it. */
+    val paused: Boolean = false,
 ) {
+    val isBatchQueueJob: Boolean get() = batchId != null
     val logicalContentKey: String
         get() = downloadLogicalContentKey(
             parentMetaId = parentMetaId,
@@ -123,6 +179,16 @@ data class DownloadItem(
     val errorMessage: String? = null,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
+    /** Non-null when this item belongs to a scheduled batch queue. */
+    val batchId: String? = null,
+    val queueSequence: Long = 0L,
+    val sourceQualityKey: String? = null,
+    val subtitleChoice: BatchSubtitleChoice? = null,
+    val transferPhase: DownloadTransferPhase = DownloadTransferPhase.Waiting,
+    /** Last time downloadedBytes actually grew (stall detection). */
+    val lastProgressAtEpochMs: Long = 0L,
+    val stallRetryCount: Int = 0,
+    val fallbackAttemptCount: Int = 0,
 ) {
     val isEpisode: Boolean
         get() = seasonNumber != null && episodeNumber != null
@@ -152,7 +218,18 @@ data class DownloadItem(
 data class DownloadsUiState(
     val items: List<DownloadItem> = emptyList(),
     val pendingSourceSearches: List<PendingEpisodeDownload> = emptyList(),
+    /** Whole batch queue paused by the user; persisted across restarts. */
+    val batchQueuePaused: Boolean = false,
 ) {
+    /** Scheduled batch jobs still waiting for their turn, in queue order. */
+    val batchQueueJobs: List<PendingEpisodeDownload>
+        get() = pendingSourceSearches
+            .filter { it.isBatchQueueJob && it.status == PendingSourceSearchStatus.Searching }
+            .sortedBy { it.queueSequence }
+
+    /** Batch jobs the runner may start now (not user-paused). */
+    val runnableBatchQueueJobs: List<PendingEpisodeDownload>
+        get() = batchQueueJobs.filterNot { it.paused }
     val activeSourceSearches: List<PendingEpisodeDownload>
         get() = pendingSourceSearches.filter { it.status == PendingSourceSearchStatus.Searching }
 
@@ -240,7 +317,10 @@ internal fun downloadLogicalContentKey(
     seasonNumber: Int?,
     episodeNumber: Int?,
 ): String {
-    val season = seasonNumber?.takeIf { it > 0 }
+    // Season 0 (specials) is a real season: keep it, so batch skip and
+    // single-download identity agree and a completed S0 episode is never
+    // silently replaced.
+    val season = seasonNumber?.takeIf { it >= 0 }
     val episode = episodeNumber?.takeIf { it > 0 }
     return if (season != null || episode != null) {
         "${parentMetaId.trim()}|${season ?: -1}|${episode ?: -1}"

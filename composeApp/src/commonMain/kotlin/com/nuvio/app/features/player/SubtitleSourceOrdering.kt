@@ -22,6 +22,12 @@ package com.nuvio.app.features.player
  *    Cinemana/CEE subtitles are a last resort after every language tier
  *    (Cinemana before CEE, primary language before secondary), so they only
  *    win when no embedded/external subtitle matches a preferred language.
+ *
+ * IPTV add-on videos (Better Stream, GhostVod, other Xtream-style add-ons)
+ * are the exception, matching the TV rule: they usually carry burned-in
+ * Arabic, so no external/add-on subtitle is ever auto-selected for them.
+ * An embedded track may still auto-select, and a subtitle the user picks
+ * manually (or picked before, restored from the track preference) stays.
  */
 
 internal const val CINEMANA_SUBTITLE_ADDON_ID = "org.nuvio.cinemana.builtin"
@@ -93,6 +99,77 @@ internal fun isBundledSubtitleSource(sourceProviderAddonId: String?): Boolean =
     normalizeSubtitleProviderAddonId(sourceProviderAddonId) in
         setOf(CINEMANA_SUBTITLE_ADDON_ID, CEE_SUBTITLE_ADDON_ID)
 
+/** What kind of source is playing, for automatic subtitle selection. */
+internal enum class SubtitleSourceKind {
+    CINEMANA,
+    CEE,
+    IPTV,
+    EXTERNAL,
+}
+
+/**
+ * Classifies the playing source from everything known at selection time:
+ * the stream's provider add-on id (`addon:<manifest-id>:<manifest-url>` for
+ * installed add-ons, see streamAddonInstanceId), its display name, the
+ * video/parent ids, and the source manifest's id prefixes when the caller
+ * can look the manifest up.
+ *
+ * IPTV add-ons are recognized the same way the rest of the app recognizes
+ * them (VioletNightIptv / UzakSehirTranslatedIptv): a Better Stream or
+ * GhostVod manifest id or name, Xtream/GhostVod id prefixes (`xt_...`,
+ * `ghostvod...`), or a native IPTV video/parent id (`xt_s_...`,
+ * `ghostvod_series_...`). Bundled Cinemana/CEE ids win first, so a bundled
+ * source is never misread as IPTV from its video id alone.
+ */
+internal fun classifySubtitleSource(
+    providerAddonId: String?,
+    providerName: String? = null,
+    videoId: String? = null,
+    parentMetaId: String? = null,
+    manifestIdPrefixes: List<String> = emptyList(),
+): SubtitleSourceKind {
+    val manifestId = normalizeSubtitleProviderAddonId(providerAddonId)?.lowercase()
+    when (manifestId) {
+        CINEMANA_SUBTITLE_ADDON_ID -> return SubtitleSourceKind.CINEMANA
+        CEE_SUBTITLE_ADDON_ID -> return SubtitleSourceKind.CEE
+    }
+    val name = providerName?.trim()?.lowercase().orEmpty()
+    val isIptv = manifestId != null && (
+        manifestId.contains("betterstream") ||
+            manifestId.contains("better-stream") ||
+            manifestId.contains("ghostvod") ||
+            manifestId.contains("ghost-vod")
+        ) ||
+        name.contains("better stream") ||
+        name.contains("betterstream") ||
+        name.contains("ghostvod") ||
+        name.contains("ghost vod") ||
+        manifestIdPrefixes.any { prefix ->
+            val normalized = prefix.trim().lowercase()
+            normalized.startsWith("xt_") || normalized.startsWith("ghostvod")
+        } ||
+        listOfNotNull(videoId, parentMetaId).any { id ->
+            val normalized = id.trim().lowercase()
+            normalized.startsWith("xt_") || normalized.startsWith("ghostvod_") ||
+                normalized.startsWith("ghostvod:")
+        }
+    return if (isIptv) SubtitleSourceKind.IPTV else SubtitleSourceKind.EXTERNAL
+}
+
+internal fun isIptvSubtitleSource(
+    providerAddonId: String?,
+    providerName: String? = null,
+    videoId: String? = null,
+    parentMetaId: String? = null,
+    manifestIdPrefixes: List<String> = emptyList(),
+): Boolean = classifySubtitleSource(
+    providerAddonId = providerAddonId,
+    providerName = providerName,
+    videoId = videoId,
+    parentMetaId = parentMetaId,
+    manifestIdPrefixes = manifestIdPrefixes,
+) == SubtitleSourceKind.IPTV
+
 /**
  * Provider tiers that compete inside a language tier. For a non-bundled
  * source the bundled tiers are excluded here and only run as a last resort
@@ -151,7 +228,10 @@ internal fun selectAutoAddonSubtitle(
     targets: List<String>,
     forcedOnly: Boolean,
     selectedAudioTrack: AudioTrack?,
+    sourceKind: SubtitleSourceKind = classifySubtitleSource(sourceProviderAddonId),
 ): AddonSubtitle? {
+    // IPTV add-on video: no external subtitle is auto-selected, ever.
+    if (sourceKind == SubtitleSourceKind.IPTV) return null
     if (targets.isEmpty()) return null
     val inTier = inLanguageTierOrder(sourceProviderAddonId)
     for (target in targets) {
@@ -187,8 +267,29 @@ internal fun resolveAutoSubtitleChoice(
     targets: List<String>,
     forcedOnly: Boolean,
     selectedAudioTrack: AudioTrack?,
+    sourceKind: SubtitleSourceKind = classifySubtitleSource(sourceProviderAddonId),
 ): AutoSubtitleChoice {
     if (targets.isEmpty()) return AutoSubtitleChoice.None
+    // IPTV add-on video: embedded tracks only, in language-tier order; the
+    // burned-in subtitle (if any) is left alone and no add-on subtitle —
+    // external or pinned Cinemana/CEE — is auto-selected over it.
+    if (sourceKind == SubtitleSourceKind.IPTV) {
+        val iptvMode = if (forcedOnly) {
+            SubtitleAutoSelectionMode.FORCED_ONLY
+        } else {
+            SubtitleAutoSelectionMode.NORMAL_ONLY
+        }
+        for (target in targets) {
+            val embeddedIndex = findPreferredSubtitleTrackIndex(
+                tracks = embeddedTracks,
+                targets = listOf(target),
+                mode = iptvMode,
+                selectedAudioTrack = selectedAudioTrack,
+            )
+            if (embeddedIndex >= 0) return AutoSubtitleChoice.Embedded(embeddedIndex)
+        }
+        return AutoSubtitleChoice.None
+    }
     val mode = if (forcedOnly) {
         SubtitleAutoSelectionMode.FORCED_ONLY
     } else {

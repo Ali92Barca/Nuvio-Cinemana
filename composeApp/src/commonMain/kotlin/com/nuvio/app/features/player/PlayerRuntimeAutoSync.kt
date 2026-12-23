@@ -34,6 +34,7 @@ internal fun PlayerScreenRuntime.configureAutoSyncController(
         videoId = activeVideoId?.takeIf { it.isNotBlank() },
     )
     controller.setAutoSyncSubtitleCandidates(currentAutoSyncCandidates())
+    controller.setAutoSyncOverrides(autoSyncOverrides.toMap())
     controller.setAutoSyncAppliedListener { subtitleUrl, delayMs ->
         val appliedSubtitle = addonSubtitles.firstOrNull { it.url == subtitleUrl }
         selectedAddonSubtitleId = appliedSubtitle?.selectionKey ?: subtitleUrl
@@ -71,6 +72,9 @@ internal fun PlayerScreenRuntime.BindAutoSyncRuntimeEffects() {
         if (!AutoSyncPreferencesRepository.preferredSubtitleAutoSyncOnStart.value) return@LaunchedEffect
         if (isLoadingAddonSubtitles || addonSubtitles.isEmpty()) return@LaunchedEffect
         if (!preferredSubtitleSelectionApplied || isUserExplicitSubtitleSelection) return@LaunchedEffect
+        // IPTV add-on video: no external subtitle is auto-selected (TV rule),
+        // so there is no automatic pick for AutoSync to retry.
+        if (subtitleSourceKind == SubtitleSourceKind.IPTV) return@LaunchedEffect
         if (selectedSubtitleIndex >= 0 || selectedAddonSubtitleId != null) return@LaunchedEffect
         preferredSubtitleSelectionApplied = false
         refreshTracks()

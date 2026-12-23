@@ -52,6 +52,11 @@ val releaseAppVersionCode = readXcconfigValue(appVersionConfigFile, "CURRENT_PRO
 val debugTestNumber = providers.fileContents(
     rootProject.layout.projectDirectory.file("../integration/mobile-test-number.txt"),
 ).asText.orNull?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+// Release-type test builds (same package/signing as published, installs over
+// it) pass -Pnuvio.test.number=N so label, versionName and About all show
+// "Test N". Public releases pass nothing and stay clean.
+val releaseTestNumber = providers.gradleProperty("nuvio.test.number").orNull
+    ?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 val requestedTaskNames = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
 val buildsReleaseApks = requestedTaskNames.any {
     it.startsWith("assemble", ignoreCase = true) && it.endsWith("Release", ignoreCase = true)
@@ -152,6 +157,7 @@ android {
             manifestPlaceholders["animeAuthScheme"] = "nuvioenhanced"
         }
         getByName("release") {
+            releaseTestNumber?.let { resValue("string", "app_name", "Nuvio Cinemana Test $it") }
             val minifyRelease = providers.gradleProperty("releaseMinifyEnabled")
                 .map(String::toBooleanStrict)
                 .getOrElse(true)
@@ -203,6 +209,11 @@ androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         variant.applicationId.set("com.ali92barca.nuvio")
         variant.signingConfig.setConfig(android.signingConfigs.getByName("debug"))
+        releaseTestNumber?.let { testNumber ->
+            variant.outputs.forEach { output ->
+                output.versionName.set("$releaseAppVersionName Test $testNumber")
+            }
+        }
     }
     onVariants(selector().withBuildType("benchmark")) { variant ->
         variant.applicationId.set("com.nuviodebug.com")

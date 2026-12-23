@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +33,8 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -134,6 +136,7 @@ internal fun PlayerControlActions(
     metrics: PlayerLayoutMetrics,
     resizeMode: PlayerResizeMode,
     onSubtitleClick: () -> Unit,
+    onSubtitleLongClick: () -> Unit,
     onAudioClick: () -> Unit,
     onSourcesClick: (() -> Unit)?,
     onEpisodesClick: (() -> Unit)?,
@@ -149,12 +152,14 @@ internal fun PlayerControlActions(
     onQualityClick: (() -> Unit)? = null,
     onChannelsClick: (() -> Unit)? = null,
     onLiveExternalAudioClick: (() -> Unit)? = null,
+    onPictureInPictureClick: (() -> Unit)? = null,
     onInteraction: () -> Unit,
 ) {
     val actions = playerControlActions(
         playbackSnapshot = playbackSnapshot,
         resizeMode = resizeMode,
         onSubtitleClick = onSubtitleClick,
+        onSubtitleLongClick = onSubtitleLongClick,
         onAudioClick = onAudioClick,
         onSourcesClick = onSourcesClick,
         onEpisodesClick = onEpisodesClick,
@@ -170,6 +175,7 @@ internal fun PlayerControlActions(
         onQualityClick = onQualityClick,
         onChannelsClick = onChannelsClick,
         onLiveExternalAudioClick = onLiveExternalAudioClick,
+        onPictureInPictureClick = onPictureInPictureClick,
     )
     val hasOverflow = actions.size > 5
     var expanded by remember(hasOverflow) { mutableStateOf(false) }
@@ -198,6 +204,12 @@ internal fun PlayerControlActions(
                         icon = action.icon,
                         painter = action.painter,
                         iconSize = action.iconSize,
+                        onLongClick = action.onLongClick?.let { longClick ->
+                            {
+                                onInteraction()
+                                longClick()
+                            }
+                        },
                     )
                 }
                 if (hasOverflow) {
@@ -246,31 +258,54 @@ private fun PlayerAction(
     iconSize: Dp = 24.dp,
     tint: Color = Color.White,
     selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     // Selected (scene cuts on): transparent with a very light fill and a
     // subtle ring. A solid primary circle is white in some themes and
     // swallows the white icon.
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(
-                if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
-            )
-            .then(
-                if (selected) {
-                    Modifier.border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
-                } else {
-                    Modifier
-                },
+    val actionModifier = Modifier
+        .size(48.dp)
+        .clip(CircleShape)
+        .background(
+            if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+        )
+        .then(
+            if (selected) {
+                Modifier.border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+            } else {
+                Modifier
+            },
+        )
+    if (onLongClick != null) {
+        Box(
+            modifier = actionModifier.combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
             ),
-    ) {
-        if (painter != null) {
-            Icon(painter, description, tint = tint, modifier = Modifier.size(iconSize))
-        } else if (icon != null) {
-            Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize))
+            contentAlignment = Alignment.Center,
+        ) {
+            PlayerActionIcon(description, icon, painter, iconSize, tint)
         }
+        return
+    }
+    IconButton(onClick = onClick, modifier = actionModifier) {
+        PlayerActionIcon(description, icon, painter, iconSize, tint)
+    }
+}
+
+@Composable
+private fun PlayerActionIcon(
+    description: String,
+    icon: ImageVector?,
+    painter: Painter?,
+    iconSize: Dp,
+    tint: Color,
+) {
+    if (painter != null) {
+        Icon(painter, description, tint = tint, modifier = Modifier.size(iconSize))
+    } else if (icon != null) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -294,6 +329,8 @@ internal fun playerControlActions(
     onQualityClick: (() -> Unit)? = null,
     onChannelsClick: (() -> Unit)? = null,
     onLiveExternalAudioClick: (() -> Unit)? = null,
+    onPictureInPictureClick: (() -> Unit)? = null,
+    onSubtitleLongClick: (() -> Unit)? = null,
 ): List<PlayerControlAction> =
     listOfNotNull(
         onNextEpisodeClick?.let {
@@ -305,11 +342,18 @@ internal fun playerControlActions(
         PlayerControlAction(
             stringResource(Res.string.compose_player_subtitles), onSubtitleClick,
             painter = appIconPainter(AppIconResource.PlayerSubtitles),
+            onLongClick = onSubtitleLongClick,
         ),
         PlayerControlAction(
             stringResource(Res.string.compose_player_audio), onAudioClick,
             painter = appIconPainter(AppIconResource.PlayerAudioFilled),
         ),
+        onPictureInPictureClick?.let {
+            PlayerControlAction(
+                "نافذة عائمة", it,
+                icon = Icons.Rounded.PictureInPictureAlt,
+            )
+        },
         onQualityClick?.let {
             PlayerControlAction(
                 qualityLabel?.takeIf { label -> label.isNotBlank() } ?: "Quality", it,
@@ -319,7 +363,7 @@ internal fun playerControlActions(
         onLiveExternalAudioClick?.let {
             PlayerControlAction(
                 stringResource(Res.string.live_tv_external_audio), it,
-                icon = Icons.Rounded.GraphicEq,
+                icon = Icons.Rounded.SportsSoccer,
             )
         },
         onChannelsClick?.let {
@@ -385,4 +429,5 @@ internal data class PlayerControlAction(
     val painter: Painter? = null,
     val iconSize: Dp = 24.dp,
     val selected: Boolean = false,
+    val onLongClick: (() -> Unit)? = null,
 )

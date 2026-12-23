@@ -133,8 +133,18 @@ internal actual class DownloadSubtitleStorage actual constructor(localVideoUri: 
 
     // -- content:// siblings -------------------------------------------------
 
-    private fun siblingUri(fileName: String): Uri? =
-        siblingDocuments().firstOrNull { it.second == fileName }?.first
+    private fun siblingUri(fileName: String): Uri? {
+        val siblings = siblingDocuments()
+        siblings.firstOrNull { it.second == fileName }?.let { return it.first }
+        // Legacy duplicates written before the MIME fix: MediaStore stored
+        // "<episode>.srt" as "<episode>.srt.txt" / "<episode>.srt (1).txt".
+        // Recognise them as the same file so a retry reuses/overwrites the
+        // existing copy instead of downloading the subtitle again.
+        val legacy = Regex(
+            "^" + Regex.escape(fileName) + "( \\(\\d+\\))?\\.txt$",
+        )
+        return siblings.firstOrNull { legacy.matches(it.second) }?.first
+    }
 
     private fun siblingDocuments(): List<Pair<Uri, String>> {
         val resolver = context?.contentResolver ?: return emptyList()
@@ -267,5 +277,12 @@ internal fun subtitleMimeType(fileName: String): String =
     when (fileName.substringAfterLast('.', "").lowercase()) {
         "json" -> "application/json"
         "vtt" -> "text/vtt"
-        else -> "text/plain"
+        // Never text/plain for subtitles: MediaStore appends ".txt" to a
+        // text/plain display name, producing "<episode>.srt.txt"; the exact
+        // name lookup then missed it and every retry wrote another copy
+        // ("<episode>.srt (1).txt"). A subtitle MIME keeps "<episode>.srt".
+        "srt" -> "application/x-subrip"
+        "ass", "ssa" -> "text/x-ssa"
+        "sub" -> "application/octet-stream"
+        else -> "application/octet-stream"
     }

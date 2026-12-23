@@ -20,6 +20,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -198,6 +199,106 @@ class PlayerSubtitleRestoreTest {
         assertEquals(listOf(episodeOneSubtitle.url), controller.subtitleUrls)
     }
 
+    @Test
+    fun iptvSourceStartsWithNoExternalSubtitleSelected() {
+        val runtime = iptvRuntime()
+        val controller = RecordingController()
+        runtime.playerController = controller
+        runtime.playbackSnapshot = PlayerPlaybackSnapshot(isLoading = false)
+        runtime.addonSubtitles = listOf(
+            AddonSubtitle(
+                id = "external-ar",
+                url = "https://example.com/external-ar.srt",
+                language = "ar",
+                display = "Arabic",
+                addonName = "OpenSubtitles",
+            ),
+            AddonSubtitle(
+                id = "cinemana-ar",
+                url = "https://example.com/cinemana-ar.srt",
+                language = "ar",
+                display = "Arabic",
+                addonName = "Cinemana",
+                addonId = CINEMANA_SUBTITLE_ADDON_ID,
+            ),
+        )
+
+        runtime.refreshTracks()
+        runtime.refreshTracks()
+
+        assertTrue(controller.subtitleUrls.isEmpty())
+        assertNull(runtime.selectedAddonSubtitleId)
+        assertEquals(-1, runtime.selectedSubtitleIndex)
+        assertTrue(runtime.preferredSubtitleSelectionApplied)
+    }
+
+    @Test
+    fun iptvSourceAutoSelectsEmbeddedTrackInsteadOfExternal() {
+        val runtime = iptvRuntime()
+        val embeddedArabic = SubtitleTrack(
+            index = 0,
+            id = "embedded-ar",
+            label = "Arabic",
+            language = "ara",
+        )
+        val controller = RecordingController(subtitleTracks = listOf(embeddedArabic))
+        runtime.playerController = controller
+        runtime.playbackSnapshot = PlayerPlaybackSnapshot(isLoading = false)
+        runtime.addonSubtitles = listOf(
+            AddonSubtitle(
+                id = "external-ar",
+                url = "https://example.com/external-ar.srt",
+                language = "ar",
+                display = "Arabic",
+                addonName = "OpenSubtitles",
+            ),
+        )
+
+        runtime.refreshTracks()
+
+        assertEquals(listOf(0), controller.subtitleSelections)
+        assertTrue(controller.subtitleUrls.isEmpty())
+        assertNull(runtime.selectedAddonSubtitleId)
+    }
+
+    @Test
+    fun iptvSourceKeepsManuallyPickedExternalSubtitle() {
+        val manual = AddonSubtitle(
+            id = "manual-ar",
+            url = "https://example.com/manual-ar.srt",
+            language = "ar",
+            display = "Arabic",
+            addonName = "OpenSubtitles",
+        )
+        // The user picked this subtitle before; it is restored as an
+        // explicit choice and automatic IPTV selection must not clear it.
+        iptvRuntime().persistAddonSubtitlePreference(manual)
+        val runtime = iptvRuntime()
+        val controller = RecordingController()
+        runtime.playerController = controller
+        runtime.playbackSnapshot = PlayerPlaybackSnapshot(isLoading = false)
+        runtime.addonSubtitles = listOf(manual)
+
+        runtime.refreshTracks()
+        runtime.refreshTracks()
+
+        assertTrue(runtime.isUserExplicitSubtitleSelection)
+        assertEquals(listOf(manual.url), controller.subtitleUrls)
+        assertEquals(manual.selectionKey, runtime.selectedAddonSubtitleId)
+    }
+
+    private fun iptvRuntime(): PlayerScreenRuntime = runtime(
+        providerName = "Better Stream",
+        providerAddonId = "addon:org.betterstream.iptv:https://example.test/manifest.json",
+        videoId = "xt_s_123:1:1",
+        parentMetaId = "xt_s_123",
+    ).apply {
+        playerSettingsUiState = PlayerSettingsUiState(
+            preferredSubtitleLanguage = "ar",
+            subtitleStyle = SubtitleStyleState(useForcedSubtitles = false),
+        )
+    }
+
     private fun advanceToEpisodeTwo(runtime: PlayerScreenRuntime): RecordingController {
         runtime.switchToEpisodeStream(
             StreamItem(url = "https://example.com/episode-2.mp4", addonName = "Test", addonId = "test"),
@@ -212,7 +313,12 @@ class PlayerSubtitleRestoreTest {
         }
     }
 
-    private fun runtime() = PlayerScreenRuntime(
+    private fun runtime(
+        providerName: String = "Test",
+        providerAddonId: String? = "test",
+        videoId: String? = "tt2026:1:1",
+        parentMetaId: String = "tt2026",
+    ) = PlayerScreenRuntime(
         PlayerScreenArgs(
             profileId = 1,
             title = "Series",
@@ -221,7 +327,7 @@ class PlayerSubtitleRestoreTest {
             sourceHeaders = emptyMap(),
             sourceResponseHeaders = emptyMap(),
             streamType = null,
-            providerName = "Test",
+            providerName = providerName,
             streamTitle = "Episode 1",
             streamSubtitle = null,
             initialBingeGroup = null,
@@ -238,10 +344,10 @@ class PlayerSubtitleRestoreTest {
             episodeTitle = "Episode 1",
             episodeThumbnail = null,
             contentType = "series",
-            videoId = "tt2026:1:1",
-            parentMetaId = "tt2026",
+            videoId = videoId,
+            parentMetaId = parentMetaId,
             parentMetaType = "series",
-            providerAddonId = "test",
+            providerAddonId = providerAddonId,
             torrentInfoHash = null,
             torrentFileIdx = null,
             torrentFilename = null,
@@ -269,7 +375,9 @@ class PlayerSubtitleRestoreTest {
         addonName = "Test",
     )
 
-    private class RecordingController : PlayerEngineController {
+    private class RecordingController(
+        private val subtitleTracks: List<SubtitleTrack> = emptyList(),
+    ) : PlayerEngineController {
         val subtitleUrls = mutableListOf<String>()
         val subtitleSelections = mutableListOf<Int>()
 
@@ -282,7 +390,7 @@ class PlayerSubtitleRestoreTest {
         }
 
         override fun getAudioTracks() = emptyList<AudioTrack>()
-        override fun getSubtitleTracks() = emptyList<SubtitleTrack>()
+        override fun getSubtitleTracks() = subtitleTracks
         override fun play() = Unit
         override fun pause() = Unit
         override fun seekTo(positionMs: Long) = Unit

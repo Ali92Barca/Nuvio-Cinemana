@@ -34,6 +34,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.anime_auth_failed
 import nuvio.composeapp.generated.resources.anime_auth_invalid_response
 import nuvio.composeapp.generated.resources.anime_auth_missing_client
+import nuvio.composeapp.generated.resources.anime_auth_missing_secret
 import nuvio.composeapp.generated.resources.anime_auth_revoked
 import nuvio.composeapp.generated.resources.anime_auth_session_expired
 import org.jetbrains.compose.resources.getString
@@ -105,27 +106,56 @@ abstract class AnimeTrackingRepository(
             }
             return null
         }
+        if (animeProvider == AnimeTrackingProvider.ANILIST &&
+            AnimeTrackingConfig.ANILIST_CLIENT_SECRET.isBlank()
+        ) {
+            // AniList removed the implicit ("token") grant in 2026
+            // (unsupported_grant_type); the authorization-code grant is the
+            // only flow and its exchange needs the client secret, which is
+            // not in this build's local configuration. Say so plainly
+            // instead of opening a browser page that can only fail.
+            scope.launch {
+                publish(errorMessage = getString(Res.string.anime_auth_missing_secret))
+            }
+            return null
+        }
         val state = randomUrlToken(24)
         AnimeTrackingAuthStorage.saveSecret(animeProvider, STATE_KEY, state)
         metadata = metadata.copy(pendingStartedAtMs = SimklPlatformClock.nowEpochMs())
         persistMetadata()
         publish(errorMessage = null)
         return when (animeProvider) {
-            // Exactly the Enhanced/Test 8 flow that linked successfully:
-            // AniList implicit token (no client secret exists in config,
-            // so the code flow can never exchange), MAL code + plain PKCE.
-            // Neither sends redirect_uri; the provider uses the redirect
-            // registered in its developer app.
-            AnimeTrackingProvider.ANILIST ->
+            // AniList: authorization-code flow when a client secret is
+            // configured (implicit "token" grant is reported removed by
+            // AniList in 2026: unsupported_grant_type); implicit only as a
+            // fallback when no secret exists in this build. MAL: code +
+            // PKCE "plain" (the only method MAL supports; S256 fails).
+            // Both send redirect_uri explicitly: without it the provider
+            // falls back to the redirect registered in its developer app,
+            // which may point at another install's scheme
+            // (nuvioenhanced://) so the callback never reaches this app.
+            // The registered redirect must match redirectUri() exactly.
+            // These client IDs are the Enhanced-registered ones, so the
+            // registered redirects are nuvioenhanced://auth/anilist and
+            // nuvioenhanced://auth/mal (same as Trakt/Simkl); sending
+            // nuviocinemana:// here made MAL reject the request (Basic
+            // Auth popup) because it is not registered for this client.
+            // The manifest listens on both schemes so the callback still
+            // reaches this install.
+            AnimeTrackingProvider.ANILIST -> {
                 "https://anilist.co/api/v2/oauth/authorize" +
                     "?client_id=${animeClientId(AnimeTrackingProvider.ANILIST).encodeURLParameter()}" +
-                    "&response_type=token&state=${state.encodeURLParameter()}"
+                    "&redirect_uri=${redirectUri().encodeURLParameter()}" +
+                    "&response_type=code&state=${state.encodeURLParameter()}"
+            }
             AnimeTrackingProvider.MY_ANIME_LIST -> {
                 val verifier = randomUrlToken(96)
                 AnimeTrackingAuthStorage.saveSecret(animeProvider, VERIFIER_KEY, verifier)
                 "https://myanimelist.net/v1/oauth2/authorize" +
                     "?response_type=code&client_id=${animeClientId(AnimeTrackingProvider.MY_ANIME_LIST).encodeURLParameter()}" +
-                    "&code_challenge=${verifier.encodeURLParameter()}&state=${state.encodeURLParameter()}"
+                    "&redirect_uri=${redirectUri().encodeURLParameter()}" +
+                    "&code_challenge=${verifier.encodeURLParameter()}&code_challenge_method=plain" +
+                    "&state=${state.encodeURLParameter()}"
             }
         }
     }
@@ -324,19 +354,43 @@ abstract class AnimeTrackingRepository(
             return@withLock
         }
         val callback = parseCallback(callbackUrl)
-        if (callback.state != expectedState) {
+        // AniList does not document/echo "state" (implicit fragment has no
+        // state), so a missing state is accepted while a login attempt is
+        // pending; a present-but-different state is always rejected. MAL
+        // echoes state and stays strict.
+        val stateMismatch = when (animeProvider) {
+            AnimeTrackingProvider.ANILIST ->
+                callback.state != null && callback.state != expectedState
+            AnimeTrackingProvider.MY_ANIME_LIST -> callback.state != expectedState
+        }
+        if (stateMismatch) {
             clearPendingAuthorization()
             publish(isLoading = false, errorMessage = getString(Res.string.anime_auth_invalid_response))
             return@withLock
         }
+        var exchangeError: String? = null
         val tokenResult = when (animeProvider) {
-            AnimeTrackingProvider.ANILIST -> callback.accessToken?.let {
-                TokenResult(it, null, callback.expiresIn ?: DEFAULT_ANILIST_EXPIRY_SECONDS)
+            AnimeTrackingProvider.ANILIST -> when {
+                !callback.accessToken.isNullOrBlank() -> TokenResult(
+                    callback.accessToken,
+                    null,
+                    callback.expiresIn ?: DEFAULT_ANILIST_EXPIRY_SECONDS,
+                )
+                !callback.code.isNullOrBlank() -> {
+                    val exchanged = AnimeTrackingApi.exchangeAniListCode(callback.code, redirectUri())
+                    exchangeError = exchanged.error
+                    exchanged.token?.let {
+                        TokenResult(it.accessToken, it.refreshToken, it.expiresIn)
+                    }
+                }
+                else -> null
             }
             AnimeTrackingProvider.MY_ANIME_LIST -> {
                 val verifier = AnimeTrackingAuthStorage.loadSecret(animeProvider, VERIFIER_KEY)
                 if (callback.code.isNullOrBlank() || verifier.isNullOrBlank()) null else {
-                    AnimeTrackingApi.exchangeMalCode(callback.code, verifier)?.let {
+                    val exchanged = AnimeTrackingApi.exchangeMalCode(callback.code, verifier, redirectUri())
+                    exchangeError = exchanged.error
+                    exchanged.token?.let {
                         TokenResult(it.accessToken, it.refreshToken, it.expiresIn)
                     }
                 }
@@ -344,7 +398,13 @@ abstract class AnimeTrackingRepository(
         }
         if (tokenResult == null) {
             clearPendingAuthorization()
-            publish(isLoading = false, errorMessage = callback.error ?: getString(Res.string.anime_auth_failed))
+            // Surface the provider's own non-secret reason (error code /
+            // HTTP status) instead of failing silently as "disconnected".
+            publish(
+                isLoading = false,
+                errorMessage = callback.error ?: exchangeError
+                    ?: getString(Res.string.anime_auth_failed),
+            )
             return@withLock
         }
         AnimeTrackingAuthStorage.saveSecret(animeProvider, ACCESS_TOKEN_KEY, tokenResult.accessToken)

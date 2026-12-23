@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.addons.httpGetBytesWithHeaders
 import com.nuvio.app.features.addons.httpPostJsonWithHeaders
+import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.ai.AiAssistantSettingsRepository
 import com.nuvio.app.features.settings.GeminiTranslationPreferences
 import java.io.File
@@ -48,21 +49,53 @@ internal actual fun GeminiSubtitleAction(runtime: PlayerScreenRuntime, modifier:
     val selected = runtime.selectedAddonSubtitle
     val source = selected?.takeIf(AddonSubtitle::isGeminiTextSource)
     val loading = runtime.geminiTranslationRunning
+    var translationJob by remember(videoId) { mutableStateOf<Job?>(null) }
+    // Leaving the video stops translation; the checkpoint stays saved and
+    // selecting the Gemini subtitle again resumes from where it stopped.
+    DisposableEffect(videoId) {
+        onDispose {
+            translationJob?.cancel()
+            runtime.geminiTranslationRunning = false
+        }
+    }
     fun showTranslation(attach: Boolean) {
         if (runtime.activeVideoId != videoId) return
         runtime.geminiSubtitle = videoId to translatedOption
-        if (attach && runtime.selectedAddonSubtitleId == translatedOption.selectionKey) {
+        // Auto-select the Gemini translation as soon as the first batch
+        // lands (and keep it selected while it grows in the background).
+        // Before this, it was only attached when already selected, so the
+        // user translated and saw nothing change on screen.
+        runtime.isUserExplicitSubtitleSelection = true
+        runtime.preferredSubtitleSelectionApplied = true
+        runtime.selectedAddonSubtitleId = translatedOption.selectionKey
+        runtime.selectedSubtitleIndex = -1
+        runtime.useCustomSubtitles = true
+        if (attach) {
             runtime.playerController?.setSubtitleUri(uri)
         }
     }
 
     fun startTranslation(requestedSource: AddonSubtitle?, resumeSelectedTrack: Boolean) {
-        if (runtime.geminiTranslationRunning) return
+        if (runtime.geminiTranslationRunning) {
+            NuvioToastController.show("ترجمة Gemini جارية أصلاً بالخلفية…")
+            return
+        }
         runtime.geminiTranslationRunning = true
-        runtime.scope.launch {
+        NuvioToastController.show("بدأت ترجمة Gemini بالخلفية…")
+        translationJob = runtime.scope.launch {
             try {
                 val previous = withContext(Dispatchers.IO) { if (translationFile.baseFile.isFile) readGeminiProgress(checkpoint) else null }
-                if (resumeSelectedTrack && (previous == null || previous.complete)) return@launch
+                if (resumeSelectedTrack && (previous == null || previous.complete)) {
+                    if (previous?.complete == true) {
+                        showTranslation(attach = true)
+                        NuvioToastController.show("ترجمة Gemini مكتملة 100% ✓")
+                    } else {
+                        NuvioToastController.show(
+                            "تعذّرت ترجمة Gemini: ما لكيت ترجمة مصدر صالحة — اضغط مطولاً على ترجمة خارجية واختر ترجمة",
+                        )
+                    }
+                    return@launch
+                }
 
                 val possibleSources = if (resumeSelectedTrack && previous?.cues?.isNotEmpty() == true) emptyList() else if (requestedSource != null) listOf(requestedSource) else {
                     runtime.addonSubtitles.filter {
@@ -90,7 +123,7 @@ internal actual fun GeminiSubtitleAction(runtime: PlayerScreenRuntime, modifier:
                                 } ?: error("Subtitle file unavailable")
                             }
                         } else {
-                            httpGetBytesWithHeaders(candidate.url, maxResponseBodyBytes = 2_000_000)
+                            httpGetBytesWithHeaders(candidate.url, headers = candidate.headers.orEmpty(), maxResponseBodyBytes = 2_000_000)
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -108,11 +141,15 @@ internal actual fun GeminiSubtitleAction(runtime: PlayerScreenRuntime, modifier:
                     digest = fingerprint
                     break
                 }
-                val chosen = origin ?: return@launch
+                val chosen = origin ?: run {
+                    NuvioToastController.show("تعذّرت ترجمة Gemini: ما لكيت ترجمة مصدر صالحة")
+                    return@launch
+                }
                 if (runtime.activeVideoId != videoId) return@launch
                 val matching = previous?.takeIf { it.fingerprint == digest && it.lines.size <= cues.size }
                 if (matching?.complete == true && translationFile.baseFile.isFile) {
                     showTranslation(attach = true)
+                    NuvioToastController.show("ترجمة Gemini مكتملة 100% ✓")
                     return@launch
                 }
 
@@ -150,21 +187,41 @@ internal actual fun GeminiSubtitleAction(runtime: PlayerScreenRuntime, modifier:
                         }
                         batches++
                         showTranslation(attach = batches == 1 || batches % 4 == 0 || complete)
+                        if (complete) {
+                            NuvioToastController.show("اكتملت ترجمة Gemini 100% ✓ وانختارت تلقائياً")
+                        }
                     },
                 ) { payload ->
                     if (runtime.activeVideoId != videoId) throw CancellationException("Playback item changed")
                     if (!withContext(Dispatchers.IO) { translationPreferences.reserve() }) throw GeminiQuotaExceeded()
-                    httpPostJsonWithHeaders(
+                    // Raw request so the real provider reason (quota/key)
+                    // reaches the user in Arabic instead of a generic fail.
+                    val geminiResponse = httpRequestRaw(
+                        "POST",
                         "https://generativelanguage.googleapis.com/v1beta/models/${config.geminiModel}:generateContent",
-                        payload, mapOf("x-goog-api-key" to config.geminiApiKey),
+                        mapOf(
+                            "Content-Type" to "application/json",
+                            "Accept" to "application/json",
+                            "x-goog-api-key" to config.geminiApiKey,
+                        ),
+                        payload,
                     )
+                    if (geminiResponse.status !in 200..299) {
+                        throw IllegalStateException(
+                            geminiArabicError(geminiResponse.status, geminiResponse.body),
+                        )
+                    }
+                    geminiResponse.body
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: GeminiQuotaExceeded) {
                 NuvioToastController.show(getString(Res.string.gemini_subtitle_daily_limit_reached))
-            } catch (_: Exception) {
-                NuvioToastController.show(getString(Res.string.gemini_subtitle_failed))
+            } catch (error: Exception) {
+                NuvioToastController.show(
+                    getString(Res.string.gemini_subtitle_failed) +
+                        (error.message?.takeIf(String::isNotBlank)?.let { ": $it" } ?: ""),
+                )
             } finally {
                 runtime.geminiTranslationRunning = false
             }
@@ -172,10 +229,19 @@ internal actual fun GeminiSubtitleAction(runtime: PlayerScreenRuntime, modifier:
     }
 
     val requested = runtime.geminiRequestedSubtitle
-    LaunchedEffect(requested, videoId, selected?.selectionKey, loading) {
-        if (!loading && requested != null && requested.first == videoId && requested.second == selected?.selectionKey) {
+    LaunchedEffect(requested, videoId, loading) {
+        if (!loading && requested != null && requested.first == videoId) {
             runtime.geminiRequestedSubtitle = null
-            startTranslation(source, resumeSelectedTrack = selected?.selectionKey == translatedOption.selectionKey)
+            // Resolve the requested subtitle directly: requiring it to
+            // already be the selected one silently dropped requests when
+            // selection had not settled yet.
+            val requestedOption = (runtime.addonSubtitles + listOf(translatedOption))
+                .firstOrNull { it.selectionKey == requested.second }
+            val resume = requested.second == translatedOption.selectionKey
+            startTranslation(
+                requestedSource = requestedOption?.takeIf(AddonSubtitle::isGeminiTextSource) ?: source,
+                resumeSelectedTrack = resume,
+            )
         }
     }
     val embeddedFile = remember(translationFile) {
@@ -294,4 +360,27 @@ private fun geminiCueFingerprint(cues: List<SubtitleSyncCue>): String {
         digest.update(cue.text.encodeToByteArray())
     }
     return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+/** Arabic user-facing reason for a Gemini API failure (quota/key/model). */
+internal fun geminiArabicError(status: Int, body: String): String {
+    val providerMessage = runCatching {
+        JSONObject(body).optJSONObject("error")?.optString("message")
+    }.getOrNull()?.takeIf(String::isNotBlank)
+    val providerStatus = runCatching {
+        JSONObject(body).optJSONObject("error")?.optString("status")
+    }.getOrNull().orEmpty()
+    return when {
+        status == 429 || providerStatus.contains("RESOURCE_EXHAUSTED", true) ||
+            providerMessage?.contains("quota", true) == true ->
+            "وصل مفتاح Gemini لحد الاستخدام (الكوتا) — انتظر تجديد الحد أو بدّل المفتاح من الإعدادات."
+        status == 400 && providerMessage?.contains("API key", true) == true ->
+            "مفتاح Gemini غير صالح — تأكد منه بإعدادات Gemini."
+        status == 403 ->
+            "Gemini رفض المفتاح (صلاحية/منطقة) — تأكد من المفتاح وإعداداته."
+        status == 404 ->
+            "موديل Gemini المختار غير متاح لهذا المفتاح — بدّل الموديل من الإعدادات."
+        status >= 500 -> "خدمة Gemini بيها خلل مؤقت — جرّب بعد شوية."
+        !providerMessage.isNullOrBlank() -> "رفضت خدمة Gemini الطلب: $providerMessage"
+        else -> "تعذّرت ترجمة Gemini — رد غير متوقع من الخدمة."
+    }
 }

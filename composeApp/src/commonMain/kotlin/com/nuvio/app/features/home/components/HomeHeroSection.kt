@@ -69,7 +69,6 @@ import com.nuvio.app.core.ui.focusedAlignment
 import com.nuvio.app.core.ui.rememberBackdropFocusState
 import com.nuvio.app.core.ui.revealAlpha
 import com.nuvio.app.core.ui.heroStretchHeight
-import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.ScreenActivityEffect
 import com.nuvio.app.core.ui.heroStretchZoom
 import com.nuvio.app.core.ui.centeredVerticalBarPadding
@@ -139,7 +138,9 @@ internal fun HomeHeroSection(
     showRatings: Boolean = true,
     ratingsAboveMetadata: Boolean = false,
     showOverview: Boolean = false,
-    showDetailsButton: Boolean = true,
+    // Opt-in: HomeScreen passes Ali's showHeroDetailsButton setting
+    // (default on) explicitly; the banner itself is tappable either way.
+    showDetailsButton: Boolean = false,
     originalNuvioHeroBannerEnabled: Boolean = false,
     onItemClick: ((MetaPreview) -> Unit)? = null,
     onPlayClick: ((MetaPreview) -> Unit)? = null,
@@ -305,7 +306,14 @@ internal fun HomeHeroSection(
             }
 
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        enabled = onItemClick != null,
+                        onClickLabel = stringResource(Res.string.home_view_details),
+                    ) {
+                        onItemClick?.invoke(currentItem)
+                    },
             ) {
                 Box(
                     modifier = Modifier
@@ -326,7 +334,7 @@ internal fun HomeHeroSection(
                             val backdropFocus = rememberBackdropFocusState(layerImageUrl)
                             AsyncImage(
                                 model = layerImageUrl,
-                                contentDescription = items[layer.itemIndex].name,
+                                contentDescription = null,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
@@ -475,7 +483,6 @@ internal fun HomeHeroSection(
                                         ratingsAboveMetadata = ratingsAboveMetadata &&
                                             !originalNuvioHeroBannerEnabled,
                                         showOverview = effectiveShowOverview,
-                                        onItemClick = onItemClick,
                                     )
                                 }
                             }
@@ -659,7 +666,6 @@ private fun HeroContentBlock(
     compactMetadata: Boolean = true,
     ratingsAboveMetadata: Boolean = false,
     showOverview: Boolean = false,
-    onItemClick: ((MetaPreview) -> Unit)?,
 ) {
     var logoLoadError by remember(item.type, item.id, item.logo) {
         mutableStateOf(false)
@@ -678,10 +684,7 @@ private fun HeroContentBlock(
                 contentDescription = item.name,
                 modifier = Modifier
                     .fillMaxWidth(layout.logoWidthFraction)
-                    .aspectRatio(2.6f)
-                    .clickable(enabled = onItemClick != null) {
-                        onItemClick?.invoke(item)
-                    },
+                    .aspectRatio(2.6f),
                 alignment = if (layout.isTablet) Alignment.CenterStart else Alignment.Center,
                 contentScale = ContentScale.Fit,
                 onError = { logoLoadError = true },
@@ -689,11 +692,7 @@ private fun HeroContentBlock(
         } else {
             Text(
                 text = item.name,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = onItemClick != null) {
-                        onItemClick?.invoke(item)
-                    },
+                modifier = Modifier.fillMaxWidth(),
                 style = if (layout.isTablet) {
                     MaterialTheme.typography.displaySmall
                 } else {

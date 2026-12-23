@@ -18,6 +18,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 internal object AnimeTrackingApi {
     private const val ANILIST_API = "https://graphql.anilist.co"
@@ -305,19 +306,57 @@ internal object AnimeTrackingApi {
         )
     }
 
-    // Enhanced/Test 8 exchange, exactly: no client secret, no redirect_uri.
-    suspend fun exchangeMalCode(code: String, verifier: String): MalTokenResponse? = malTokenRequest(
-        "client_id=${animeClientId(AnimeTrackingProvider.MY_ANIME_LIST).encodeURLParameter()}" +
-            "&code=${code.encodeURLParameter()}" +
-            "&code_verifier=${verifier.encodeURLParameter()}" +
-            "&grant_type=authorization_code",
+    // MAL token exchange: form-urlencoded (never JSON), redirect_uri must
+    // match the authorize request exactly. Client secret is sent only when
+    // configured (MAL "Web" app type); Android/Other apps are public
+    // clients with no secret and PKCE is the protection.
+    suspend fun exchangeMalCode(
+        code: String,
+        verifier: String,
+        redirectUri: String,
+    ): AnimeTokenExchange = malTokenRequest(
+        buildString {
+            append("client_id=${animeClientId(AnimeTrackingProvider.MY_ANIME_LIST).encodeURLParameter()}")
+            AnimeTrackingConfig.MAL_CLIENT_SECRET.takeIf(String::isNotBlank)?.let {
+                append("&client_secret=${it.encodeURLParameter()}")
+            }
+            append("&code=${code.encodeURLParameter()}")
+            append("&code_verifier=${verifier.encodeURLParameter()}")
+            append("&redirect_uri=${redirectUri.encodeURLParameter()}")
+            append("&grant_type=authorization_code")
+        },
     )
 
     suspend fun refreshMalToken(refreshToken: String): MalTokenResponse? = malTokenRequest(
-        "client_id=${animeClientId(AnimeTrackingProvider.MY_ANIME_LIST).encodeURLParameter()}" +
-            "&refresh_token=${refreshToken.encodeURLParameter()}" +
-            "&grant_type=refresh_token",
-    )
+        buildString {
+            append("client_id=${animeClientId(AnimeTrackingProvider.MY_ANIME_LIST).encodeURLParameter()}")
+            AnimeTrackingConfig.MAL_CLIENT_SECRET.takeIf(String::isNotBlank)?.let {
+                append("&client_secret=${it.encodeURLParameter()}")
+            }
+            append("&refresh_token=${refreshToken.encodeURLParameter()}")
+            append("&grant_type=refresh_token")
+        },
+    ).token
+
+    // AniList authorization-code exchange (JSON body). Requires the client
+    // secret from the AniList developer app; AniList has no PKCE.
+    suspend fun exchangeAniListCode(code: String, redirectUri: String): AnimeTokenExchange {
+        if (AnimeTrackingConfig.ANILIST_CLIENT_SECRET.isBlank()) {
+            return AnimeTokenExchange(
+                error = "AniList: سر التطبيق بعد ما مضاف بهاي النسخة — شغّل ملف Add-AniList-Secret.bat على سطح المكتب وبعدها نبني نسخة جديدة.",
+            )
+        }
+        return tokenRequestJson(
+            "https://anilist.co/api/v2/oauth/token",
+            buildJsonObject {
+                put("grant_type", JsonPrimitive("authorization_code"))
+                put("client_id", JsonPrimitive(animeClientId(AnimeTrackingProvider.ANILIST)))
+                put("client_secret", JsonPrimitive(AnimeTrackingConfig.ANILIST_CLIENT_SECRET))
+                put("redirect_uri", JsonPrimitive(redirectUri))
+                put("code", JsonPrimitive(code))
+            }.toString(),
+        )
+    }
 
     suspend fun saveMalProgress(
         accessToken: String,
@@ -407,16 +446,74 @@ internal object AnimeTrackingApi {
         else -> AnimeTrackingMutationStatus.FAILED
     }
 
-    private suspend fun malTokenRequest(body: String): MalTokenResponse? = tokenRequest(MAL_TOKEN_URL, body)
+    private suspend fun malTokenRequest(body: String): AnimeTokenExchange =
+        tokenRequest(MAL_TOKEN_URL, body, "application/x-www-form-urlencoded")
 
-    private suspend fun tokenRequest(url: String, body: String): MalTokenResponse? = requestCatching {
+    private suspend fun tokenRequestJson(url: String, body: String): AnimeTokenExchange =
+        tokenRequest(url, body, "application/json")
+
+    // Returns the provider's non-secret error (error code / HTTP status)
+    // instead of swallowing it, so the UI can say why linking failed.
+    private suspend fun tokenRequest(
+        url: String,
+        body: String,
+        contentType: String,
+    ): AnimeTokenExchange = try {
         val response = httpRequestRaw(
             "POST",
             url,
-            mapOf("Content-Type" to "application/x-www-form-urlencoded", "Accept" to "application/json"),
+            mapOf("Content-Type" to contentType, "Accept" to "application/json"),
             body,
         )
-        json.decodeFromString<MalTokenResponse>(response.body)
+        // Robust token parse: MAL/AniList answered HTTP 200 yet the strict
+        // decode failed (e.g. expires_in missing/string), surfacing a raw
+        // "HTTP 200" to the user. Read fields manually with defaults.
+        val token = runCatching {
+            val obj = json.parseToJsonElement(response.body).jsonObject
+            val access = obj["access_token"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf(String::isNotBlank) ?: return@runCatching null
+            val expires = obj["expires_in"]?.jsonPrimitive?.let {
+                it.longOrNull ?: it.contentOrNull?.toLongOrNull()
+            } ?: 2_592_000L
+            MalTokenResponse(
+                accessToken = access,
+                refreshToken = obj["refresh_token"]?.jsonPrimitive?.contentOrNull,
+                expiresIn = expires,
+            )
+        }.getOrNull()
+        if (token != null) {
+            AnimeTokenExchange(token = token)
+        } else {
+            AnimeTokenExchange(error = providerErrorMessage(response.status, response.body))
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        AnimeTokenExchange(error = "تعذّر الاتصال بالخدمة — تأكد من الإنترنت وجرّب مرة ثانية.")
+    }
+
+    // User-facing Arabic reason; never a raw "HTTP xxx" alone.
+    private fun providerErrorMessage(status: Int, body: String): String {
+        val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+        val code = parsed?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val description = parsed?.get("error_description")?.jsonPrimitive?.contentOrNull
+            ?: parsed?.get("hint")?.jsonPrimitive?.contentOrNull
+            ?: parsed?.get("message")?.jsonPrimitive?.contentOrNull
+        return when {
+            status in 200..299 ->
+                "وصل رد من الخدمة بس ما انفهم (ما بيه توكن صالح) — جرّب الربط مرة ثانية."
+            code.contains("invalid_grant", true) ->
+                "انتهت صلاحية كود الربط أو انرفض — جرّب الربط من جديد."
+            code.contains("invalid_client", true) || status == 401 ->
+                "بيانات التطبيق (المفتاح/السر) مرفوضة من الخدمة — تأكد من إعدادات المطوّر."
+            code.contains("redirect", true) || description?.contains("redirect", true) == true ->
+                "رابط الرجوع غير مسجّل عند الخدمة لهذا التطبيق."
+            status == 429 -> "الخدمة حدّدت الطلبات مؤقتاً — انتظر شوية وجرّب مرة ثانية."
+            status >= 500 -> "الخدمة نفسها بيها خلل مؤقت — جرّب بعد شوية."
+            !description.isNullOrBlank() -> "رفضت الخدمة الربط: $description"
+            code.isNotBlank() -> "رفضت الخدمة الربط ($code)."
+            else -> "تعذّر الربط — رد غير متوقع من الخدمة."
+        }
     }
 
     private suspend inline fun <T> requestCatching(block: () -> T): T? = try {
@@ -614,8 +711,12 @@ data class AnimeTrackingSearchResult(
     val episodes: Int? = null,
 )
 
-@Serializable
-internal data class MalTokenResponse(
+internal data class AnimeTokenExchange(
+    val token: MalTokenResponse? = null,
+    val error: String? = null,
+)
+
+data class MalTokenResponse(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String? = null,
     @SerialName("expires_in") val expiresIn: Long,

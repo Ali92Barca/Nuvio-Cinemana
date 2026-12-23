@@ -41,22 +41,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,12 +71,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,8 +84,22 @@ import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.details.metaVideoSeasonEpisodeComparator
 import com.nuvio.app.features.downloads.BatchDownloadResult
+import com.nuvio.app.features.downloads.BatchEpisodeCandidate
+import com.nuvio.app.features.downloads.BatchSelectionPreset
+import com.nuvio.app.features.downloads.BatchSubtitleChoice
+import com.nuvio.app.features.downloads.BatchSubtitleChoiceContent
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.batchSelection
+import com.nuvio.app.features.downloads.downloadSourceDetailLines
+import com.nuvio.app.features.downloads.parseEpisodeRange
+import com.nuvio.app.features.downloads.streamEmbeddedSubtitleLanguages
+import com.nuvio.app.features.downloads.streamHasArabicSubtitle
+import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.normalizeSubtitleProviderAddonId
+import com.nuvio.app.features.streams.StreamBadgePlacement
+import com.nuvio.app.features.streams.StreamCard
+import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.downloads.DownloadPreferredQuality
-import com.nuvio.app.features.downloads.DownloadQueueMode
 import com.nuvio.app.features.downloads.DownloadSourceOption
 import com.nuvio.app.features.downloads.DownloadSourceResolver
 import com.nuvio.app.features.downloads.EpisodeAutoSelectStatus
@@ -94,57 +109,19 @@ import com.nuvio.app.features.downloads.EpisodeDownloadSettingsStorage
 import com.nuvio.app.features.downloads.EpisodeDownloadTarget
 import com.nuvio.app.features.downloads.ProviderSearchState
 import com.nuvio.app.features.downloads.ProviderSearchStatus
+import com.nuvio.app.features.downloads.batchSourceKey
 import com.nuvio.app.features.downloads.downloadOptionQualityHeight
 import com.nuvio.app.features.downloads.toDownloadOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.action_back
-import nuvio.composeapp.generated.resources.action_cancel
-import nuvio.composeapp.generated.resources.action_done
-import nuvio.composeapp.generated.resources.downloads_auto_select
-import nuvio.composeapp.generated.resources.downloads_auto_select_desc
-import nuvio.composeapp.generated.resources.downloads_auto_selecting
-import nuvio.composeapp.generated.resources.downloads_automatic
-import nuvio.composeapp.generated.resources.downloads_awaiting_source
-import nuvio.composeapp.generated.resources.downloads_batch_summary
-import nuvio.composeapp.generated.resources.downloads_choose_source
-import nuvio.composeapp.generated.resources.downloads_choose_source_message
-import nuvio.composeapp.generated.resources.downloads_choose_source_movie_message
-import nuvio.composeapp.generated.resources.downloads_clear_selection
-import nuvio.composeapp.generated.resources.downloads_continue
-import nuvio.composeapp.generated.resources.downloads_download_all_at_once
-import nuvio.composeapp.generated.resources.downloads_download_mode
-import nuvio.composeapp.generated.resources.downloads_download_one_at_a_time
-import nuvio.composeapp.generated.resources.downloads_download_settings
-import nuvio.composeapp.generated.resources.downloads_download_started
-import nuvio.composeapp.generated.resources.downloads_episode_prompt_message
-import nuvio.composeapp.generated.resources.downloads_episode_prompt_title
-import nuvio.composeapp.generated.resources.downloads_filter_all
-import nuvio.composeapp.generated.resources.downloads_filter_empty
-import nuvio.composeapp.generated.resources.downloads_finding_sources
-import nuvio.composeapp.generated.resources.downloads_no_compatible_sources
-import nuvio.composeapp.generated.resources.downloads_no_compatible_sources_movie
-import nuvio.composeapp.generated.resources.downloads_preferred_quality
-import nuvio.composeapp.generated.resources.downloads_quality_best
-import nuvio.composeapp.generated.resources.downloads_selected_episodes
-import nuvio.composeapp.generated.resources.downloads_select_all_season
-import nuvio.composeapp.generated.resources.downloads_select_by_me
-import nuvio.composeapp.generated.resources.downloads_select_episodes
-import nuvio.composeapp.generated.resources.downloads_source_failed
-import nuvio.composeapp.generated.resources.downloads_source_found
-import nuvio.composeapp.generated.resources.downloads_source_found_one
-import nuvio.composeapp.generated.resources.downloads_source_no_sources
-import nuvio.composeapp.generated.resources.downloads_source_searching
-import nuvio.composeapp.generated.resources.streams_download_file
-import org.jetbrains.compose.resources.stringResource
 
 private enum class EpisodeDownloadStep {
     Start,
     Episodes,
     Sources,
+    Subtitles,
     AutoSelecting,
     Complete,
 }
@@ -195,6 +172,35 @@ fun EpisodeDownloadFlowSheet(
     var sourceLoadJob by remember(meta.id) { mutableStateOf<Job?>(null) }
     var manualEnqueueJob by remember(meta.id) { mutableStateOf<Job?>(null) }
     var isEnqueuing by remember(meta.id) { mutableStateOf(false) }
+    var subtitleChoice by remember(meta.id) { mutableStateOf(BatchSubtitleChoice.NONE) }
+    var subtitleForAuto by remember(meta.id) { mutableStateOf(false) }
+    val downloadsState by remember {
+        DownloadsRepository.ensureLoaded()
+        DownloadsRepository.uiState
+    }.collectAsState()
+    val playerSettings by remember {
+        PlayerSettingsRepository.ensureLoaded()
+        PlayerSettingsRepository.uiState
+    }.collectAsState()
+    // Already-downloaded episodes are skipped automatically everywhere.
+    val downloadedEpisodeKeys = remember(downloadsState.items, meta.id) {
+        downloadsState.items
+            .filter {
+                it.parentMetaId == meta.id &&
+                    it.status == com.nuvio.app.features.downloads.DownloadStatus.Completed
+            }
+            .mapTo(mutableSetOf()) { "${it.seasonNumber}|${it.episodeNumber}" }
+    }
+    val watchedEpisodeKeys = remember(meta.id, candidates) {
+        candidates.filter { episode ->
+            WatchedRepository.isWatched(meta.id, meta.type, episode.season, episode.episode)
+        }.mapTo(mutableSetOf()) { "${it.season}|${it.episode}" }
+    }
+    LaunchedEffect(downloadedEpisodeKeys) {
+        selectedEpisodes = selectedEpisodes.filterNot {
+            "${it.season}|${it.episode}" in downloadedEpisodeKeys
+        }.toSet()
+    }
 
     // Automatic mode is a simple binary that follows the settings toggle: when enabled it
     // applies to any non-empty episode selection, so the buttons/states stay consistent.
@@ -230,7 +236,7 @@ fun EpisodeDownloadFlowSheet(
         val targets = if (isMovie) {
             listOf(movieTarget())
         } else {
-            selectedEpisodes.map(::target)
+            selectedEpisodes.sortedWith(metaVideoSeasonEpisodeComparator).map(::target)
         }
         if (targets.isEmpty()) return
         isLoadingSources = true
@@ -289,38 +295,67 @@ fun EpisodeDownloadFlowSheet(
     }
 
     fun startAutoDownload() {
-        if (step == EpisodeDownloadStep.AutoSelecting || isEnqueuing) return
+        // Subtitle choice comes before anything downloads.
+        if (selectedEpisodes.isEmpty() && !isMovie) return
+        subtitleForAuto = true
+        showSettings = false
+        step = EpisodeDownloadStep.Subtitles
+    }
+
+    /** Enqueues the scheduled one-at-a-time batch after subtitle choice. */
+    fun startBatch() {
+        if (isEnqueuing) return
         val targets = if (isMovie) {
             listOf(movieTarget())
         } else {
-            selectedEpisodes.map(::target)
+            selectedEpisodes
+                .sortedWith(metaVideoSeasonEpisodeComparator)
+                .map(::target)
         }
         if (targets.isEmpty()) return
-        showSettings = false
-        episodeAutoStatuses = emptyList()
-        step = EpisodeDownloadStep.AutoSelecting
-        autoJob = scope.launch {
+        isEnqueuing = true
+        manualEnqueueJob = scope.launch {
             try {
-                result = EpisodeDownloadCoordinator.enqueueAuto(
-                    contentType = meta.type,
-                    parentMetaId = meta.id,
-                    parentMetaType = meta.type,
-                    title = meta.name,
-                    logo = meta.logo,
-                    poster = meta.poster,
-                    background = meta.background,
-                    targets = targets,
-                    settings = settings,
-                    onProgress = { statuses -> episodeAutoStatuses = statuses },
-                )
+                result = if (subtitleForAuto) {
+                    EpisodeDownloadCoordinator.enqueueAuto(
+                        contentType = meta.type,
+                        parentMetaId = meta.id,
+                        parentMetaType = meta.type,
+                        title = meta.name,
+                        logo = meta.logo,
+                        poster = meta.poster,
+                        background = meta.background,
+                        targets = targets,
+                        settings = settings,
+                        subtitleChoice = subtitleChoice,
+                        onProgress = { statuses -> episodeAutoStatuses = statuses },
+                    )
+                } else {
+                    val option = selectedOption
+                        ?: throw IllegalStateException("no source selected")
+                    EpisodeDownloadCoordinator.enqueue(
+                        contentType = meta.type,
+                        parentMetaId = meta.id,
+                        parentMetaType = meta.type,
+                        title = meta.name,
+                        logo = meta.logo,
+                        poster = meta.poster,
+                        background = meta.background,
+                        targets = targets,
+                        selectedOption = option,
+                        subtitleChoice = subtitleChoice,
+                    )
+                }
                 step = EpisodeDownloadStep.Complete
             } catch (error: CancellationException) {
-                log.d { "startAutoDownload: auto selection cancelled" }
                 throw error
             } catch (error: Throwable) {
-                log.w(error) { "startAutoDownload: auto download failed" }
+                log.w(error) { "startBatch: enqueue failed" }
                 result = BatchDownloadResult(started = 0, replaced = 0, awaitingSource = targets.size)
                 step = EpisodeDownloadStep.Complete
+            } finally {
+                isEnqueuing = false
+                manualEnqueueJob = null
             }
         }
     }
@@ -458,7 +493,12 @@ fun EpisodeDownloadFlowSheet(
                                 episodes = candidates,
                                 selectedEpisodes = selectedEpisodes,
                                 fallbackArtwork = meta.background ?: meta.poster,
+                                downloadedEpisodeKeys = downloadedEpisodeKeys,
+                                watchedEpisodeKeys = watchedEpisodeKeys,
                                 onToggle = { episode ->
+                                    if ("${episode.season}|${episode.episode}" in downloadedEpisodeKeys) {
+                                        return@EpisodeDownloadPicker
+                                    }
                                     selectedEpisodes = if (episode in selectedEpisodes) {
                                         selectedEpisodes - episode
                                     } else {
@@ -466,8 +506,12 @@ fun EpisodeDownloadFlowSheet(
                                     }
                                 },
                                 onSelectSeason = { season ->
-                                    selectedEpisodes = selectedEpisodes + candidates.filter { it.season == season }
+                                    selectedEpisodes = selectedEpisodes + candidates.filter {
+                                        it.season == season &&
+                                            "${it.season}|${it.episode}" !in downloadedEpisodeKeys
+                                    }
                                 },
+                                onApplySelection = { selected -> selectedEpisodes = selected },
                                 onClear = { selectedEpisodes = emptySet() },
                                 onContinue = {
                                     if (useAutoSelect) {
@@ -487,20 +531,16 @@ fun EpisodeDownloadFlowSheet(
                             selectedOption = selectedOption,
                             isLoading = isLoadingSources,
                             providerStatuses = providerStatuses,
-                            message = stringResource(
-                                if (isMovie) {
-                                    Res.string.downloads_choose_source_movie_message
-                                } else {
-                                    Res.string.downloads_choose_source_message
-                                },
-                            ),
-                            emptyMessage = stringResource(
-                                if (isMovie) {
-                                    Res.string.downloads_no_compatible_sources_movie
-                                } else {
-                                    Res.string.downloads_no_compatible_sources
-                                },
-                            ),
+                            message = if (isMovie) {
+                                "سيُستخدم هذا المصدر والجودة لهذا الفيلم."
+                            } else {
+                                "اختر مرة واحدة ويُطبَّق على كل حلقة بالترتيب، حلقة واحدة في كل مرة. إذا تعذر مصدر حلقة، ننتقل تلقائياً للمصدر المطابق التالي."
+                            },
+                            emptyMessage = if (isMovie) {
+                                "ما لكينا مصادر متوافقة لهذا الفيلم."
+                            } else {
+                                "ما لكينا مصادر متوافقة للحلقات المحددة."
+                            },
                             showBack = !isMovie,
                             useAutoSelect = useAutoSelect,
                             showAutomaticAction = settings.autoSelect,
@@ -509,43 +549,10 @@ fun EpisodeDownloadFlowSheet(
                             onSettingsToggle = { showSettings = !showSettings },
                             onSelect = { option -> if (!isEnqueuing) selectedOption = option },
                             onDownload = {
-                                if (isEnqueuing) return@EpisodeDownloadSourcePicker
-                                selectedOption?.let { option ->
-                                    log.d {
-                                        "download: tapped manual option=${option.providerName}/${option.qualityLabel} " +
-                                            "episodes=${if (isMovie) 1 else selectedEpisodes.size}"
-                                    }
-                                    isEnqueuing = true
-                                    manualEnqueueJob = scope.launch {
-                                        try {
-                                            result = EpisodeDownloadCoordinator.enqueue(
-                                                contentType = meta.type,
-                                                parentMetaId = meta.id,
-                                                parentMetaType = meta.type,
-                                                title = meta.name,
-                                                logo = meta.logo,
-                                                poster = meta.poster,
-                                                background = meta.background,
-                                                targets = if (isMovie) {
-                                                    listOf(movieTarget())
-                                                } else {
-                                                    selectedEpisodes.map(::target)
-                                                },
-                                                selectedOption = option,
-                                                queueMode = settings.downloadMode,
-                                            )
-                                            step = EpisodeDownloadStep.Complete
-                                        } catch (error: CancellationException) {
-                                            throw error
-                                        } catch (error: Throwable) {
-                                            log.w(error) { "download: manual enqueue failed" }
-                                            result = BatchDownloadResult(started = 0, replaced = 0, awaitingSource = 0)
-                                            step = EpisodeDownloadStep.Complete
-                                        } finally {
-                                            isEnqueuing = false
-                                            manualEnqueueJob = null
-                                        }
-                                    }
+                                // Subtitle step before download starts.
+                                if (!isEnqueuing && selectedOption != null) {
+                                    subtitleForAuto = false
+                                    step = EpisodeDownloadStep.Subtitles
                                 }
                             },
                             onAutomaticDownload = { if (!isEnqueuing) startAutoDownload() },
@@ -560,6 +567,69 @@ fun EpisodeDownloadFlowSheet(
                                 }
                             },
                         )
+
+                        EpisodeDownloadStep.Subtitles -> {
+                            val representative = if (isMovie) {
+                                movieTarget()
+                            } else {
+                                selectedEpisodes
+                                    .sortedWith(metaVideoSeasonEpisodeComparator)
+                                    .firstOrNull()
+                                    ?.let(::target)
+                            }
+                            val providerId = normalizeSubtitleProviderAddonId(
+                                selectedOption?.providerAddonId,
+                            )
+                            val sourceMatchedAvailable = subtitleForAuto ||
+                                providerId in setOf(
+                                    "org.nuvio.cinemana.builtin",
+                                    "org.nuvio.cee",
+                                ) ||
+                                selectedOption?.stream?.externalSubtitles?.isNotEmpty() == true
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (representative != null) {
+                                    BatchSubtitleChoiceContent(
+                                        type = meta.type,
+                                        videoId = representative.videoId,
+                                        primaryLanguage = playerSettings.preferredSubtitleLanguage,
+                                        secondaryLanguage = playerSettings.secondaryPreferredSubtitleLanguage,
+                                        sourceProviderName = selectedOption?.providerName,
+                                        sourceMatchedAvailable = sourceMatchedAvailable,
+                                        embeddedLanguages = selectedOption?.stream
+                                            ?.let(::streamEmbeddedSubtitleLanguages)
+                                            .orEmpty(),
+                                        sourceKnown = !subtitleForAuto &&
+                                            selectedOption != null,
+                                        selectedChoice = subtitleChoice,
+                                        onChoiceSelected = { subtitleChoice = it },
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    SecondaryDownloadButton(
+                                        text = "رجوع",
+                                        modifier = Modifier.weight(0.8f),
+                                        enabled = !isEnqueuing,
+                                        onClick = {
+                                            step = if (subtitleForAuto && !isMovie) {
+                                                EpisodeDownloadStep.Episodes
+                                            } else {
+                                                EpisodeDownloadStep.Sources
+                                            }
+                                        },
+                                    )
+                                    DownloadPrimaryButton(
+                                        text = "بدء التحميل",
+                                        modifier = Modifier.weight(1.2f),
+                                        enabled = !isEnqueuing && representative != null,
+                                        isLoading = isEnqueuing,
+                                        onClick = { startBatch() },
+                                    )
+                                }
+                            }
+                        }
 
                         EpisodeDownloadStep.AutoSelecting -> EpisodeDownloadAutoSelecting(
                             statuses = episodeAutoStatuses,
@@ -591,7 +661,7 @@ private fun EpisodeDownloadLoading() {
     ) {
         CircularProgressIndicator()
         Text(
-            text = stringResource(Res.string.downloads_finding_sources),
+            text = "جاري البحث عن المصادر…",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -615,7 +685,7 @@ private fun ProviderSearchPanel(
                     strokeWidth = 2.dp,
                 )
                 Text(
-                    text = stringResource(Res.string.downloads_finding_sources),
+                    text = "جاري البحث عن المصادر…",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -642,7 +712,7 @@ private fun ProviderSearchPanel(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 12.dp),
         ) {
-            items(statuses, key = { status -> status.providerAddonId }) { status ->
+            itemsIndexed(statuses, key = { index, status -> "provider-$index-${status.providerAddonId}" }) { _, status ->
                 ProviderStatusRow(status = status)
             }
         }
@@ -658,14 +728,10 @@ private fun ProviderStatusRow(status: ProviderSearchStatus) {
         ProviderSearchState.Failed -> MaterialTheme.colorScheme.error
     }
     val statusText = when (status.state) {
-        ProviderSearchState.Searching -> stringResource(Res.string.downloads_source_searching)
-        ProviderSearchState.Found -> if (status.sourceCount == 1) {
-            stringResource(Res.string.downloads_source_found_one, status.sourceCount)
-        } else {
-            stringResource(Res.string.downloads_source_found, status.sourceCount)
-        }
-        ProviderSearchState.NoSources -> stringResource(Res.string.downloads_source_no_sources)
-        ProviderSearchState.Failed -> stringResource(Res.string.downloads_source_failed)
+        ProviderSearchState.Searching -> "جاري البحث…"
+        ProviderSearchState.Found -> "وجدنا ${status.sourceCount} مصدر"
+        ProviderSearchState.NoSources -> "لا توجد مصادر"
+        ProviderSearchState.Failed -> "فشل البحث"
     }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -700,8 +766,6 @@ private fun ProviderStatusRow(status: ProviderSearchStatus) {
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = statusText,
@@ -720,18 +784,18 @@ private fun EpisodeDownloadStart(
     onSelectByMe: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val title = episode?.title.orEmpty().ifBlank { stringResource(Res.string.downloads_select_episodes) }
+    val title = episode?.title.orEmpty().ifBlank { "اختيار الحلقات" }
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = stringResource(Res.string.downloads_episode_prompt_title),
+            text = "تحميل الحلقات",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = stringResource(Res.string.downloads_episode_prompt_message, title),
+            text = "تحميل $title أو اختيار حلقات بنفسك؟ التحميل الجماعي يمشي حلقة واحدة في كل مرة بالترتيب.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         episode?.let {
@@ -743,16 +807,16 @@ private fun EpisodeDownloadStart(
             )
         }
         NuvioPrimaryButton(
-            text = stringResource(Res.string.streams_download_file),
+            text = "متابعة للترجمة",
             enabled = episode != null,
             onClick = onDownloadDefault,
         )
         SecondaryDownloadButton(
-            text = stringResource(Res.string.downloads_select_by_me),
+            text = "أختار بنفسي",
             onClick = onSelectByMe,
         )
         SecondaryDownloadButton(
-            text = stringResource(Res.string.action_cancel),
+            text = "إلغاء",
             onClick = onDismiss,
         )
     }
@@ -763,8 +827,11 @@ private fun EpisodeDownloadPicker(
     episodes: List<MetaVideo>,
     selectedEpisodes: Set<MetaVideo>,
     fallbackArtwork: String?,
+    downloadedEpisodeKeys: Set<String>,
+    watchedEpisodeKeys: Set<String>,
     onToggle: (MetaVideo) -> Unit,
     onSelectSeason: (Int?) -> Unit,
+    onApplySelection: (Set<MetaVideo>) -> Unit,
     onClear: () -> Unit,
     onContinue: () -> Unit,
     onDismiss: () -> Unit,
@@ -772,6 +839,27 @@ private fun EpisodeDownloadPicker(
     onSettingsToggle: () -> Unit,
 ) {
     val grouped = remember(episodes) { episodes.groupBy(MetaVideo::season) }
+    var rangeSeason by remember(episodes) {
+        mutableStateOf(episodes.firstOrNull()?.season)
+    }
+    var rangeFrom by remember { mutableStateOf("") }
+    var rangeTo by remember { mutableStateOf("") }
+    var rangeError by remember { mutableStateOf<String?>(null) }
+
+    fun candidates() = episodes.map { episode ->
+        BatchEpisodeCandidate(
+            seasonNumber = episode.season,
+            episodeNumber = episode.episode,
+            watched = "${episode.season}|${episode.episode}" in watchedEpisodeKeys,
+            downloaded = "${episode.season}|${episode.episode}" in downloadedEpisodeKeys,
+        )
+    }
+
+    fun applyPreset(preset: BatchSelectionPreset, season: Int? = null, range: IntRange? = null) {
+        val indices = batchSelection(candidates(), preset, season, range)
+        onApplySelection(indices.mapTo(mutableSetOf()) { episodes[it] })
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -779,13 +867,14 @@ private fun EpisodeDownloadPicker(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(Res.string.downloads_select_episodes),
+                    text = "اختيار الحلقات",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
                 )
                 if (episodes.size > 1) {
                     Surface(
@@ -803,7 +892,7 @@ private fun EpisodeDownloadPicker(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
-                                contentDescription = stringResource(Res.string.downloads_download_settings),
+                                contentDescription = "إعدادات التحميل",
                                 tint = if (useAutoSelect) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
@@ -816,9 +905,101 @@ private fun EpisodeDownloadPicker(
                 }
             }
             Text(
-                text = stringResource(Res.string.downloads_selected_episodes, selectedEpisodes.size),
+                text = "${selectedEpisodes.size} حلقة محددة" +
+                    if (downloadedEpisodeKeys.isNotEmpty()) {
+                        " • المحمّلة سابقاً تُتخطى تلقائياً"
+                    } else {
+                        ""
+                    },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QualityFilterChip(
+                    label = "كل الحلقات",
+                    selected = false,
+                    onClick = { applyPreset(BatchSelectionPreset.All) },
+                )
+                QualityFilterChip(
+                    label = "غير المشاهدة فقط",
+                    selected = false,
+                    onClick = { applyPreset(BatchSelectionPreset.UnwatchedOnly) },
+                )
+                QualityFilterChip(
+                    label = "غير المحمّلة فقط",
+                    selected = false,
+                    onClick = { applyPreset(BatchSelectionPreset.NotDownloadedOnly) },
+                )
+                grouped.keys.sortedBy { it ?: 0 }.forEach { season ->
+                    QualityFilterChip(
+                        label = if (season == null || season == 0) {
+                            "الحلقات الخاصة"
+                        } else {
+                            "الموسم $season"
+                        },
+                        selected = rangeSeason == season,
+                        onClick = {
+                            rangeSeason = season
+                            applyPreset(BatchSelectionPreset.Season, season = season)
+                        },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = rangeFrom,
+                    onValueChange = { rangeFrom = it.filter(Char::isDigit); rangeError = null },
+                    label = { Text("من حلقة") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = rangeTo,
+                    onValueChange = { rangeTo = it.filter(Char::isDigit); rangeError = null },
+                    label = { Text("إلى حلقة") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                QualityFilterChip(
+                    label = "تحديد النطاق",
+                    selected = false,
+                    onClick = {
+                        val range = parseEpisodeRange(
+                            listOf(rangeFrom, rangeTo)
+                                .filter { it.isNotBlank() }
+                                .joinToString("-"),
+                        )
+                        if (range == null) {
+                            rangeError = "اكتب رقم بداية ونهاية صحيحين للنطاق."
+                        } else {
+                            rangeError = null
+                            applyPreset(
+                                BatchSelectionPreset.Range,
+                                season = rangeSeason,
+                                range = range,
+                            )
+                        }
+                    },
+                )
+            }
+            rangeError?.let { error ->
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -828,26 +1009,37 @@ private fun EpisodeDownloadPicker(
                 item(key = "download-season-$season") {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (season == null || season == 0) "Specials" else "Season $season",
+                            text = if (season == null || season == 0) {
+                                "الحلقات الخاصة"
+                            } else {
+                                "الموسم $season"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
                         )
                         Text(
-                            text = stringResource(Res.string.downloads_select_all_season),
+                            text = "تحديد الموسم كله",
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { onSelectSeason(season) },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSelectSeason(season) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                         )
                     }
                 }
-                items(seasonEpisodes, key = { episode -> "download-${episode.id}-${episode.season}-${episode.episode}" }) { episode ->
+                itemsIndexed(seasonEpisodes, key = { index, episode -> "download-$index-${episode.id}-${episode.season}-${episode.episode}" }) { _, episode ->
+                    val key = "${episode.season}|${episode.episode}"
                     EpisodeDownloadCard(
                         episode = episode,
                         fallbackArtwork = fallbackArtwork,
                         selected = episode in selectedEpisodes,
+                        downloaded = key in downloadedEpisodeKeys,
+                        watched = key in watchedEpisodeKeys,
                         modifier = Modifier.padding(horizontal = 20.dp),
                         onClick = { onToggle(episode) },
                     )
@@ -859,20 +1051,20 @@ private fun EpisodeDownloadPicker(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SecondaryDownloadButton(
-                text = stringResource(Res.string.downloads_clear_selection),
+                text = "مسح التحديد",
                 modifier = Modifier.weight(0.9f),
                 onClick = onClear,
             )
             if (useAutoSelect) {
                 AutomaticDownloadButton(
-                    text = stringResource(Res.string.downloads_automatic),
+                    text = "تلقائي",
                     modifier = Modifier.weight(1.4f),
                     enabled = selectedEpisodes.isNotEmpty(),
                     onClick = onContinue,
                 )
             } else {
                 NuvioPrimaryButton(
-                    text = stringResource(Res.string.downloads_continue),
+                    text = "متابعة",
                     modifier = Modifier.weight(1.4f),
                     enabled = selectedEpisodes.isNotEmpty(),
                     onClick = onContinue,
@@ -880,7 +1072,7 @@ private fun EpisodeDownloadPicker(
             }
         }
         SecondaryDownloadButton(
-            text = stringResource(Res.string.action_cancel),
+            text = "إلغاء",
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
             onClick = onDismiss,
         )
@@ -958,13 +1150,14 @@ private fun EpisodeDownloadSourcePicker(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(Res.string.downloads_choose_source),
+                    text = "اختيار المصدر والجودة",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
                 )
                 if (showSettingsButton) {
                     Surface(
@@ -982,7 +1175,7 @@ private fun EpisodeDownloadSourcePicker(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
-                                contentDescription = stringResource(Res.string.downloads_download_settings),
+                                contentDescription = "إعدادات التحميل",
                                 tint = if (useAutoSelect) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
@@ -1002,11 +1195,12 @@ private fun EpisodeDownloadSourcePicker(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(end = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     QualityFilterChip(
-                        label = stringResource(Res.string.downloads_filter_all),
+                        label = "الكل",
                         selected = qualityFilter == null,
                         onClick = { qualityFilter = null },
                     )
@@ -1038,17 +1232,20 @@ private fun EpisodeDownloadSourcePicker(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = stringResource(Res.string.downloads_filter_empty),
+                                    text = "لا توجد مصادر بهذه الجودة.",
                                     modifier = Modifier.padding(horizontal = 32.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     } else {
-                        items(
+                        itemsIndexed(
                             filteredOptions,
-                            key = { option -> "${option.providerAddonId}:${option.qualityKey}:${option.stream.streamLabel}" },
-                        ) { option ->
+                            // batchSourceKey (description/url/hash included) is
+                            // unique; provider+quality+label repeats across
+                            // variants and crashed the sheet on "التالي".
+                            key = { index, option -> "$index-${option.batchSourceKey()}" },
+                        ) { _, option ->
                             SourceOptionCard(
                                 option = option,
                                 selected = option == selectedOption,
@@ -1093,7 +1290,7 @@ private fun EpisodeDownloadSourcePicker(
         ) {
             if (showBack) {
                 SecondaryDownloadButton(
-                    text = stringResource(Res.string.action_back),
+                    text = "رجوع",
                     modifier = Modifier.weight(0.8f),
                     enabled = !isSubmitting,
                     onClick = onBack,
@@ -1101,7 +1298,7 @@ private fun EpisodeDownloadSourcePicker(
             }
             if (showAutomaticAction) {
                 AutomaticDownloadButton(
-                    text = stringResource(Res.string.downloads_automatic),
+                    text = "تلقائي",
                     modifier = Modifier.weight(1f),
                     enabled = !isSubmitting,
                     onClick = onAutomaticDownload,
@@ -1109,7 +1306,7 @@ private fun EpisodeDownloadSourcePicker(
             }
             if (!useAutoSelect) {
                 DownloadPrimaryButton(
-                    text = stringResource(Res.string.streams_download_file),
+                    text = "تحميل هذه الحلقة",
                     modifier = Modifier.weight(1.2f),
                     enabled = selectedOption != null && !isSubmitting,
                     isLoading = isSubmitting,
@@ -1130,56 +1327,50 @@ private fun EpisodeDownloadComplete(
         modifier = Modifier.fillMaxWidth().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        val nothingFound = result == null ||
-            (result.started == 0 && result.replaced == 0 && result.awaitingSource == 0)
+        val queued = (result?.queued ?: 0) + (result?.started ?: 0) + (result?.replaced ?: 0)
+        val nothingFound = result == null || (queued == 0 && result.awaitingSource == 0)
         if (nothingFound) {
             Text(
-                text = stringResource(Res.string.downloads_source_no_sources),
+                text = "ما بدأ أي تحميل",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = stringResource(
-                    if (isMovie) {
-                        Res.string.downloads_no_compatible_sources_movie
-                    } else {
-                        Res.string.downloads_no_compatible_sources
-                    },
-                ),
+                text = if (isMovie) {
+                    "ما لكينا مصادر متوافقة لهذا الفيلم، أو إنه محمّل سابقاً."
+                } else {
+                    "ما لكينا مصادر متوافقة، أو الحلقات المحددة محمّلة سابقاً وتُخطّيت."
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
             Text(
-                text = stringResource(
-                    if (result.started == 0 && result.replaced == 0) {
-                        Res.string.downloads_awaiting_source
-                    } else {
-                        Res.string.downloads_download_started
-                    },
-                ),
+                text = "انضافت لقائمة التحميل",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
-            result.let { summary ->
+            result?.let { summary ->
                 Text(
-                    text = stringResource(
-                        Res.string.downloads_batch_summary,
-                        summary.started,
-                        summary.replaced,
-                        summary.awaitingSource,
-                    ),
+                    text = buildString {
+                        append("${summary.queued + summary.started + summary.replaced} في القائمة")
+                        append(" • تُحمَّل حلقة واحدة في كل مرة بالترتيب وتبدأ التالية تلقائياً")
+                        if (summary.skippedDownloaded > 0) {
+                            append(" • تخطّينا ${summary.skippedDownloaded} محمّلة سابقاً")
+                        }
+                        if (summary.awaitingSource > 0) {
+                            append(" • ${summary.awaitingSource} بانتظار مصدر")
+                        }
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (summary.awaitingSource > 0) {
-                    Text(
-                        text = stringResource(Res.string.downloads_awaiting_source),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                Text(
+                    text = "القائمة محفوظة حتى لو أغلقت التطبيق، وتكمل من مكانها عند فتحه. تكدر توقفها أو تكملها أو تعيد الفاشلة فقط من صفحة التحميلات.",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
-        NuvioPrimaryButton(text = stringResource(Res.string.action_done), onClick = onDone)
+        NuvioPrimaryButton(text = "تم", onClick = onDone)
     }
 }
 
@@ -1190,6 +1381,8 @@ private fun EpisodeDownloadCard(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    downloaded: Boolean = false,
+    watched: Boolean = false,
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1198,7 +1391,10 @@ private fun EpisodeDownloadCard(
     )
     val artwork = episode.thumbnail ?: episode.seasonPoster ?: fallbackArtwork
     Surface(
-        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(enabled = !downloaded, onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         color = containerColor,
     ) {
@@ -1229,11 +1425,20 @@ private fun EpisodeDownloadCard(
                 )
                 Text(
                     text = episode.title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
+                if (downloaded || watched) {
+                    Text(
+                        text = listOfNotNull(
+                            "محمّلة سابقاً — تُتخطى".takeIf { downloaded },
+                            "مشاهدة".takeIf { watched },
+                        ).joinToString(" • "),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
             if (selected) {
                 Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primary) {
@@ -1260,21 +1465,61 @@ private fun SourceOptionCard(
         label = "download_source_selected",
     )
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         shape = RoundedCornerShape(16.dp),
         color = color,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(Icons.Rounded.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(option.providerName, fontWeight = FontWeight.SemiBold)
-                Text(option.qualityLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+            // Same card as the source list: full name + full description
+            // (wrapping, no truncation) + badges + file size + provider.
+            StreamCard(
+                stream = option.stream,
+                enabled = true,
+                appendInstantServiceToDefaultName = false,
+                showFileSizeBadges = true,
+                showAddonLogo = true,
+                badgePlacement = StreamBadgePlacement.BOTTOM,
+                onClick = onClick,
+                outlined = selected,
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${option.providerName} • ${option.qualityLabel}",
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "محدد",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                if (streamHasArabicSubtitle(option.stream)) {
+                    Text(
+                        text = "توجد ترجمة عربية مع هذا المصدر",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                downloadSourceDetailLines(option).forEach { line ->
+                    Text(
+                        text = line,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
-            if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -1322,7 +1567,7 @@ private fun StillSearchingFooter(
             strokeWidth = 2.dp,
         )
         Text(
-            text = stringResource(Res.string.downloads_finding_sources),
+            text = "جاري البحث عن المصادر…",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
@@ -1469,7 +1714,7 @@ private fun DownloadSettingsPanel(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = stringResource(Res.string.downloads_download_settings),
+            text = "إعدادات التحميل",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
         )
@@ -1482,11 +1727,11 @@ private fun DownloadSettingsPanel(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = stringResource(Res.string.downloads_auto_select),
+                    text = "اختيار تلقائي",
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = stringResource(Res.string.downloads_auto_select_desc),
+                    text = "يختار أفضل مصدر لكل حلقة حسب الجودة المفضلة، حلقة واحدة في كل مرة بالترتيب.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -1497,7 +1742,7 @@ private fun DownloadSettingsPanel(
             )
         }
         Text(
-            text = stringResource(Res.string.downloads_preferred_quality),
+            text = "الجودة المفضلة",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
@@ -1506,7 +1751,7 @@ private fun DownloadSettingsPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             DownloadSettingsChip(
-                text = stringResource(Res.string.downloads_quality_best),
+                text = "الأفضل",
                 selected = settings.preferredQuality == DownloadPreferredQuality.Best,
                 onClick = { onSettingsChange(settings.copy(preferredQuality = DownloadPreferredQuality.Best)) },
             )
@@ -1537,25 +1782,15 @@ private fun DownloadSettingsPanel(
             )
         }
         Text(
-            text = stringResource(Res.string.downloads_download_mode),
+            text = "طريقة التحميل الجماعي",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DownloadSettingsChip(
-                text = stringResource(Res.string.downloads_download_all_at_once),
-                selected = settings.downloadMode == DownloadQueueMode.AllAtOnce,
-                onClick = { onSettingsChange(settings.copy(downloadMode = DownloadQueueMode.AllAtOnce)) },
-            )
-            DownloadSettingsChip(
-                text = stringResource(Res.string.downloads_download_one_at_a_time),
-                selected = settings.downloadMode == DownloadQueueMode.OneAtATime,
-                onClick = { onSettingsChange(settings.copy(downloadMode = DownloadQueueMode.OneAtATime)) },
-            )
-        }
+        Text(
+            text = "حلقة واحدة في كل مرة وبالترتيب، والتالية تبدأ تلقائياً. القائمة محفوظة بعد إغلاق التطبيق.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -1649,18 +1884,18 @@ private fun EpisodeDownloadAutoSelecting(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = stringResource(Res.string.downloads_auto_selecting),
+                text = "جاري تجهيز القائمة…",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = stringResource(Res.string.downloads_auto_select_desc),
+                text = "تُحمَّل الحلقات حلقة واحدة في كل مرة بالترتيب.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (allTerminal && !anyFound) {
             Text(
-                text = stringResource(Res.string.downloads_no_compatible_sources),
+                text = "ما لكينا مصادر متوافقة.",
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1669,12 +1904,12 @@ private fun EpisodeDownloadAutoSelecting(
             modifier = Modifier.heightIn(max = 460.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(statuses, key = { status -> status.target.videoId }) { status ->
+            itemsIndexed(statuses, key = { index, status -> "auto-$index-${status.target.videoId}" }) { _, status ->
                 EpisodeAutoSelectCard(status = status)
             }
         }
         SecondaryDownloadButton(
-            text = stringResource(Res.string.action_cancel),
+            text = "إلغاء",
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp, top = 8.dp),
             onClick = onCancel,
         )
@@ -1701,10 +1936,10 @@ private fun EpisodeAutoSelectCard(
         append(status.target.title.orEmpty())
     }.ifBlank { status.target.videoId }
     val statusLabel = when (status.state) {
-        ProviderSearchState.Searching -> stringResource(Res.string.downloads_source_searching)
-        ProviderSearchState.Found -> status.qualityLabel.orEmpty().ifBlank { stringResource(Res.string.downloads_source_found_one, 1) }
-        ProviderSearchState.NoSources -> stringResource(Res.string.downloads_source_no_sources)
-        ProviderSearchState.Failed -> stringResource(Res.string.downloads_source_failed)
+        ProviderSearchState.Searching -> "في قائمة الانتظار…"
+        ProviderSearchState.Found -> status.qualityLabel.orEmpty().ifBlank { "وجدنا مصدراً" }
+        ProviderSearchState.NoSources -> "لا توجد مصادر"
+        ProviderSearchState.Failed -> "فشل البحث"
     }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).clip(RoundedCornerShape(16.dp)),

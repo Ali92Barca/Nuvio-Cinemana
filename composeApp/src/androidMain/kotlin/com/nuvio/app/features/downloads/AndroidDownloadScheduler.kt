@@ -253,7 +253,30 @@ internal class AndroidDownloadScheduler(val context: Context) {
 
     fun fail(transfer: AndroidDownloadTransfer, error: Exception) {
         updateActive(transfer) {
-            it.copy(item = it.item.copy(status = DownloadStatus.Failed, errorMessage = error.message ?: "Download failed"))
+            it.copy(item = it.item.copy(
+                status = DownloadStatus.Failed,
+                errorMessage = arabicDownloadError(error),
+            ))
+        }
+    }
+
+    // User-facing Arabic reason; never a raw system exception string.
+    private fun arabicDownloadError(error: Exception): String {
+        val raw = error.message.orEmpty()
+        return when {
+            raw.contains("startForegroundService", true) ->
+                "النظام منع بدء التحميل بالخلفية — افتح التطبيق وسيستأنف تلقائياً."
+            raw.contains("Unable to resolve host", true) ||
+                raw.contains("Failed to connect", true) ||
+                raw.contains("timeout", true) ->
+                "تعذّر الاتصال بمصدر التحميل — تأكد من الإنترنت وجرّب الاستئناف."
+            raw.contains("HTTP 403") || raw.contains("HTTP 401") ->
+                "المصدر رفض التحميل (رابط منتهي أو محمي) — جرّب مصدراً آخر."
+            raw.contains("HTTP 404") || raw.contains("HTTP 410") ->
+                "رابط التحميل غير موجود/منتهي — جرّب مصدراً آخر."
+            raw.contains("HTTP 5") -> "خادم المصدر بيه خلل مؤقت — جرّب الاستئناف بعد شوية."
+            raw.isNotBlank() && raw.any { it in '\u0600'..'\u06FF' } -> raw
+            else -> "فشل التحميل — جرّب الاستئناف أو مصدراً آخر."
         }
     }
 

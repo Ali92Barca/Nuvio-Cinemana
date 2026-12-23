@@ -163,6 +163,9 @@ fun LiveTvScreen(
     modifier: Modifier = Modifier,
     onChannelClick: ((LiveTvChannel) -> Unit)? = null,
 ) {
+    // Ball-button warm buffer: alive (muted/filling) while navigating inside
+    // Live TV, zeroed when this section leaves composition.
+    com.nuvio.app.features.player.LiveExternalAudioSectionEffect()
     val uiState by remember {
         LiveTvRepository.ensureLoaded()
         LiveTvRepository.uiState

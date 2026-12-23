@@ -126,6 +126,7 @@ actual fun PlatformPlayerSurface(
     clearKeys: String?,
     externalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
     streamType: String?,
+    isLiveTv: Boolean,
     useYoutubeChunkedPlayback: Boolean,
     modifier: Modifier,
     playWhenReady: Boolean,
@@ -178,6 +179,7 @@ actual fun PlatformPlayerSurface(
             clearKeys = clearKeys,
             externalSubtitles = externalSubtitles,
             streamType = streamType,
+            isLiveTv = isLiveTv,
             useYoutubeChunkedPlayback = useYoutubeChunkedPlayback,
             modifier = modifier,
             playWhenReady = playWhenReady,
@@ -244,6 +246,7 @@ private fun ExoPlayerSurface(
     clearKeys: String?,
     externalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
     streamType: String?,
+    isLiveTv: Boolean,
     useYoutubeChunkedPlayback: Boolean,
     modifier: Modifier,
     playWhenReady: Boolean,
@@ -320,6 +323,8 @@ private fun ExoPlayerSurface(
     // The current player's FFmpeg audio renderer, for center mix changes during playback.
     val ffmpegAudioRenderer = remember { AtomicReference<FfmpegAudioRenderer?>(null) }
     val latestExternalSubtitleMimeType = rememberUpdatedState(selectedExternalSubtitleMimeType)
+    val latestLibassRenderMode = rememberUpdatedState(libassRenderMode)
+    val latestTunnelingEnabled = rememberUpdatedState(playerSettings.tunnelingEnabled)
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var videoAspectRatio by remember(playerSourceKey) { mutableStateOf(0f) }
     val latestVideoAspectRatio = rememberUpdatedState(videoAspectRatio)
@@ -416,6 +421,7 @@ private fun ExoPlayerSurface(
                 youtubeChunked = useYoutubeChunkedPlayback,
                 adaptive = adaptive,
                 loopback = loopbackSource,
+                localFile = isLocalPlaybackSourceUrl(sourceUrl),
             )
         ) {
             // upstream ends in a DefaultDataSource, which opens the data: init segment this may add.
@@ -477,6 +483,7 @@ private fun ExoPlayerSurface(
         playerSettings.backBufferDurationMs,
         playerSettings.targetBufferSizeMb,
         videoEffectsNeeded,
+        isLiveTv,
     ) {
         applyExoPlayerNativeMemory(playerSettings.exoNativeMemoryEnabled)
         // Bluetooth headphones and speakers are stereo: decode audio with FFmpeg and mix surround
@@ -519,6 +526,7 @@ private fun ExoPlayerSurface(
             videoBoundsFractionProvider = {
                 playerViewRef?.videoBoundsFraction(latestVideoAspectRatio.value)
             },
+            isLiveTv = isLiveTv,
         )
             .setExtensionRendererMode(effectiveDecoderPriority)
             .setEnableDecoderFallback(true)
@@ -527,7 +535,9 @@ private fun ExoPlayerSurface(
         val trackSelector = DefaultTrackSelector(context).apply {
             var parameters = buildUponParameters()
                 .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
-            if (playerSettings.tunnelingEnabled) {
+            // Live external-audio path: PCM, no tunneling (it would bypass
+            // the fingerprint capture). Films keep the user's setting.
+            if (LiveAudioPcmPolicy.tunnelingAllowed(isLiveTv, playerSettings.tunnelingEnabled)) {
                 parameters = parameters.setTunnelingEnabled(true)
             }
             val captioningManager = context.getSystemService(Context.CAPTIONING_SERVICE)
@@ -552,7 +562,23 @@ private fun ExoPlayerSurface(
             setParameters(parameters)
         }
 
-        val loadControl = NuvioExoPlayerPerformanceHelper.buildLoadControl(
+        val loadControl = if (isLiveTv) {
+            // Direct live playback by default: 2.5 s start (no long startup
+            // wait), then a reserve + 150 s back buffer so a negative
+            // ball-button offset can seek/hold inside downloaded picture.
+            val liveBuffer = LiveSyncBufferPolicy.mainBuffer(sync = true)
+            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    liveBuffer.minBufferMs,
+                    liveBuffer.maxBufferMs,
+                    liveBuffer.bufferForPlaybackMs,
+                    liveBuffer.bufferForPlaybackAfterRebufferMs,
+                )
+                .setTargetBufferBytes(liveBuffer.targetBufferBytes)
+                .setPrioritizeTimeOverSizeThresholds(liveBuffer.prioritizeTimeOverSize)
+                .setBackBuffer(liveBuffer.backBufferMs, true)
+                .build()
+        } else NuvioExoPlayerPerformanceHelper.buildLoadControl(
             context,
             PlaybackBufferSettings(
                 enabled = playerSettings.bufferEngineEnabled,
@@ -1138,6 +1164,12 @@ private fun ExoPlayerSurface(
                     exoPlayer.setPlaybackSpeed(speed)
                 }
 
+                override fun setMuted(muted: Boolean) {
+                    // Ball-button external audio mutes the channel's own audio;
+                    // decoding continues so fingerprint capture still hears it.
+                    exoPlayer.volume = if (muted) 0f else 1f
+                }
+
                 override fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {
                     nowPlayingController.updateMetadata(info)
                 }
@@ -1217,7 +1249,12 @@ private fun ExoPlayerSurface(
                     Log.d(TAG, "setSubtitleUri: url=${url.redactedForLogs()}")
                     builtInRtlSession.reset()
                     subtitleSelectionJob?.cancel()
-                    if (sidecarController.canAttachAddonSubtitleViaLibass(url, useLibass)) {
+                    val canRenderExternalTrack = canRenderLibassExternalTrack(
+                        libassRenderMode = latestLibassRenderMode.value,
+                        tunnelingEnabled = latestTunnelingEnabled.value,
+                        hasActiveAssVideoEffect = videoEffectsNeeded,
+                    )
+                    if (sidecarController.canAttachAddonSubtitleViaLibass(url, useLibass, canRenderExternalTrack)) {
                         Log.d(TAG, "setSubtitleUri: using libass external track for url=${url.redactedForLogs()}")
                         sidecarController.stopSidecarAddonSubtitle(clearView = true)
                         val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
@@ -3503,6 +3540,7 @@ private class SubtitleOffsetRenderersFactory(
     private val rtlSession: PlayerSubtitleRtlFix.Session,
     private val presentCues: (List<Cue>) -> List<Cue>,
     private val videoBoundsFractionProvider: () -> RectF?,
+    private val isLiveTv: Boolean = false,
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
@@ -3519,7 +3557,16 @@ private class SubtitleOffsetRenderersFactory(
                 ),
             )
             .build()
-        return AudioSyncTaps.wrapAudioSink(baseAudioSink)
+        val tappedSink = AudioSyncTaps.wrapAudioSink(baseAudioSink)
+        if (!isLiveTv) return tappedSink
+        // Live channel fingerprint capture for ball-button auto-sync. PCM is
+        // forced only while a station is active; capture runs only then too.
+        return LiveAudioCaptureSink(
+            sink = tappedSink,
+            external = false,
+            forcePcm = { LiveExternalAudioSession.mainForcePcm() },
+            captureEnabled = { LiveExternalAudioSession.mainCaptureEnabled() },
+        )
     }
 
     override fun buildAudioRenderers(

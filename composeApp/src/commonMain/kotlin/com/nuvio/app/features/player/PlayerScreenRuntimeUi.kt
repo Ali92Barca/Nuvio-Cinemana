@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -161,6 +162,17 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
 
     BindAutoSyncRuntimeEffects() // AutoSync hook
 
+    // Ball-button external audio session state (Android host reports it).
+    // Kept here so the main-channel error path can recover silently while a
+    // station is active: never restore original audio, never zero the
+    // offset, never show an HTTP code (periodic 509/407 included).
+    var liveExternalAudioState by remember(activeSourceUrl, isLiveTv) {
+        mutableStateOf(LiveExternalAudioUiState())
+    }
+    val liveRecoveryScope = rememberCoroutineScope()
+    val liveRecoveryAttempt = remember(activeSourceUrl) { mutableStateOf(0) }
+    val liveRecoveryScheduled = remember(activeSourceUrl) { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -258,6 +270,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     clearKeys = activeStream?.behaviorHints?.clearKeys,
                     externalSubtitles = externalSubtitles,
                     streamType = activeStreamType,
+                    isLiveTv = isLiveTv,
                     modifier = videoModifier,
                     playWhenReady = shouldPlay,
                     initialPositionMs = activeInitialPositionMs.takeIf { it > 0L },
@@ -279,6 +292,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     onSnapshot = { snapshot ->
                         if (!active.value || !updatePlaybackSnapshot(snapshot, playbackKey)) return@PlatformPlayerSurface
                         refreshAudioTracksIfChanged()
+                        if (snapshot.isPlaying) liveRecoveryAttempt.value = 0
                         if (!snapshot.isLoading) initialLoadCompleted = true
                         if (snapshot.isPlaying && !snapshot.isLoading) UsenetPlayback.onFirstFrame(activeSourceUrl)
                         if (snapshot.isEnded) {
@@ -288,6 +302,30 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     },
                     onError = { message ->
                         if (!active.value || playbackKey != activePlaybackKey) return@PlatformPlayerSurface
+                        if (message != null && isLiveTv && liveExternalAudioState.active) {
+                            // Silent main-channel recovery while commentary is
+                            // active: keep the station and offset untouched,
+                            // keep the original audio muted, show no HTTP
+                            // code, and reconnect the same channel with
+                            // backoff. No source fallback / engine failover.
+                            errorMessage = null
+                            if (!liveRecoveryScheduled.value) {
+                                liveRecoveryScheduled.value = true
+                                val attempt = liveRecoveryAttempt.value++
+                                liveRecoveryScope.launch {
+                                    kotlinx.coroutines.delay(
+                                        ExternalAudioRecoveryPolicy.recoveryDelayMs(attempt),
+                                    )
+                                    liveRecoveryScheduled.value = false
+                                    if (active.value && playbackKey == activePlaybackKey &&
+                                        liveExternalAudioState.active
+                                    ) {
+                                        playerController?.retry()
+                                    }
+                                }
+                            }
+                            return@PlatformPlayerSurface
+                        }
                         if (message != null && tryRefreshExpiredLinkAfterError(message)) {
                             return@PlatformPlayerSurface
                         }
@@ -338,6 +376,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             isEpisode = isEpisode,
             folded = fold != null,
             modifier = panelModifier,
+            liveExternalAudioState = liveExternalAudioState,
+            onLiveExternalAudioStateChange = { liveExternalAudioState = it },
         )
         Box(modifier = videoModifier) {
             RenderPlaybackOverlays(
@@ -361,8 +401,17 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             panelVisible = showPartyPanel && !isInPip,
         )
         NextCollectionMovie(Modifier.align(Alignment.Center).padding(16.dp))
-        val requestGemini: ((AddonSubtitle) -> Unit)? = if (!isIos && !isLiveTv) {
-            { option -> activeVideoId?.let { geminiRequestedSubtitle = it to option.selectionKey } }
+        val requestGemini: ((AddonSubtitle) -> Unit)? = if (!isLiveTv) {
+            { option ->
+                // Immediate feedback at the press: never a silent no-op.
+                NuvioToastController.show("جارٍ بدء ترجمة Gemini…")
+                val videoId = activeVideoId
+                if (videoId == null) {
+                    NuvioToastController.show("تعذّرت ترجمة Gemini: الفيديو الحالي غير معروف")
+                } else {
+                    geminiRequestedSubtitle = videoId to option.selectionKey
+                }
+            }
         } else null
         val requestEmbeddedGemini: ((SubtitleTrack) -> Unit)? = requestGemini?.let {
             { track -> activeVideoId?.let { geminiEmbeddedRequest = it to track.index } }
@@ -371,8 +420,17 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             LocalGeminiSubtitleRequest provides requestGemini,
             LocalGeminiEmbeddedRequest provides requestEmbeddedGemini,
         ) {
-            val requestGemini: ((AddonSubtitle) -> Unit)? = if (!isIos && !isLiveTv) {
-            { option -> activeVideoId?.let { geminiRequestedSubtitle = it to option.selectionKey } }
+            val requestGemini: ((AddonSubtitle) -> Unit)? = if (!isLiveTv) {
+            { option ->
+                // Immediate feedback at the press: never a silent no-op.
+                NuvioToastController.show("جارٍ بدء ترجمة Gemini…")
+                val videoId = activeVideoId
+                if (videoId == null) {
+                    NuvioToastController.show("تعذّرت ترجمة Gemini: الفيديو الحالي غير معروف")
+                } else {
+                    geminiRequestedSubtitle = videoId to option.selectionKey
+                }
+            }
         } else null
         androidx.compose.runtime.CompositionLocalProvider(LocalGeminiSubtitleRequest provides requestGemini) {
             RenderPlayerModals(displayedPositionMs = displayedPositionMs)
@@ -413,44 +471,45 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     isEpisode: Boolean,
     folded: Boolean,
     modifier: Modifier,
+    liveExternalAudioState: LiveExternalAudioUiState = LiveExternalAudioUiState(),
+    onLiveExternalAudioStateChange: (LiveExternalAudioUiState) -> Unit = {},
 ) {
     val isInPip = rememberIsInPictureInPicture()
-    val externalAudio = remember(activeSourceUrl, isLiveTv) {
-        mutableStateOf<com.nuvio.app.features.livetv.LiveTvChannel?>(null)
-    }
+    // Ball button only: external audio never lives in the main audio-tracks
+    // button/modal. The Android host owns the station session (warm buffer,
+    // silent recovery, fingerprint auto-sync); this runtime only mutes the
+    // original audio and applies the negative-offset picture delay.
     var showExternalAudio by remember(activeSourceUrl) { mutableStateOf(false) }
-    var liveAudioAdjustment by remember(activeSourceUrl) {
-        mutableStateOf(if (isLiveTv) loadLiveAudioAdjustment(activeSourceUrl) else LiveExternalAudioAdjustment())
-    }
-    var unappliedLiveAdvance by remember(activeSourceUrl) { mutableStateOf(false) }
     val liveController = playerController
-    val setLiveAudioMute = remember(liveController) {
-        { muted: Boolean -> liveController?.setMuted(muted); Unit }
-    }
-    if (isLiveTv && !isIos) {
-        LiveExternalAudioPlayer(
-            channel = externalAudio.value,
-            playing = playbackSnapshot.isPlaying,
-            adjustment = liveAudioAdjustment,
-            onAdvanceApplied = { unappliedLiveAdvance = !it },
-            onAudible = setLiveAudioMute,
-            onError = { externalAudio.value = null; showExternalAudio = true },
+    if (isLiveTv) {
+        LiveExternalAudioHost(
+            channelKey = activeSourceUrl,
+            channelName = title,
+            // User play intent, not snapshot isPlaying: during a
+            // picture-delay pause-hold the commentary keeps playing.
+            playing = shouldPlay,
+            showDialog = showExternalAudio,
+            onDismissDialog = { showExternalAudio = false },
+            onOriginalMuted = { muted -> liveController?.setMuted(muted) },
+            onStateChange = onLiveExternalAudioStateChange,
         )
-        if (showExternalAudio) {
-            LiveExternalAudioPicker(
-                selected = externalAudio.value,
-                adjustment = liveAudioAdjustment,
-                unappliedAdvance = unappliedLiveAdvance,
-                onAdjustment = {
-                    liveAudioAdjustment = it
-                    saveLiveAudioAdjustment(activeSourceUrl, it)
-                },
-                onDismiss = { showExternalAudio = false },
-            ) {
-                externalAudio.value = it
-                showExternalAudio = false
-            }
+        // Re-apply mute when the controller arrives/changes under an already
+        // active station; unmute only when no station is active.
+        LaunchedEffect(liveController, liveExternalAudioState.active) {
+            liveController?.setMuted(liveExternalAudioState.active)
         }
+        LivePictureDelayEffect(
+            targetDelayMs = if (liveExternalAudioState.active) {
+                LiveSyncBufferPolicy.mainDelayMs(liveExternalAudioState.offsetMs.toLong()).toInt()
+            } else {
+                0
+            },
+            resetKey = activeSourceUrl,
+            controller = liveController,
+            snapshot = playbackSnapshot,
+            userWantsPlay = shouldPlay,
+            onAppliedChange = { _, _ -> },
+        )
     }
     val showQuietDeviceStatusOverlay = nuvioEnhancedSettingsUiState.playerStatusOverlayEnabled &&
         !controlsVisible &&
@@ -515,7 +574,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             } else {
                 null
             },
-            onLiveExternalAudioClick = if (isLiveTv && !isIos) {
+            onLiveExternalAudioClick = if (isLiveTv) {
                 { showExternalAudio = true }
             } else null,
             onChannelsClick = if (isLiveTv) {
@@ -545,6 +604,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 refreshTracks()
                 showSubtitleModal = true
             },
+            onSubtitleLongClick = { toggleSubtitlesFromControls() },
             onAudioClick = {
                 refreshTracks()
                 showAudioModal = true
@@ -592,7 +652,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                             season = activeSeasonNumber,
                             episode = activeEpisodeNumber,
                             episodeTitle = activeEpisodeTitle,
-                            contentEndSeconds = contentEndIntervals.creditsStartSeconds(),
+                            contentEndSeconds = contentEndMarkerIntervals().creditsStartSeconds(),
                         ),
                     )
                 }
@@ -896,6 +956,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             attachSelectedAddonSubtitleWithAutoSync(addon.url) // AutoSync hook
             if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
         },
+        onAddonSubtitleLongPress = { addon -> openSubtitleSyncPanel(addon) },
         onSubtitleStyleChanged = { style ->
             if (isAssSubtitleStyleActive) {
                 PlayerSettingsRepository.setAssSubtitleStyle(style)
@@ -908,7 +969,10 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         onAutoSyncCapture = { captureSubtitleAutoSyncTime() },
         onAutoSyncCueSelected = { cue -> applySubtitleAutoSyncCue(cue) },
         onAutoSyncReload = { loadSubtitleAutoSyncCues(force = true) },
-        onSubtitleModalDismissed = { showSubtitleModal = false },
+        onSubtitleModalDismissed = {
+            subtitleSyncPanel = null
+            showSubtitleModal = false
+        },
         showVideoSettingsModal = showVideoSettingsModal,
         playerSettings = playerSettingsUiState,
         onVideoSettingsChanged = {
@@ -1041,11 +1105,6 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             controlsVisible = true
         },
     )
-    if (!isLiveTv) {
-        Box(Modifier.fillMaxSize()) {
-            GeminiSubtitleAction(this@RenderPlayerModals, Modifier.align(Alignment.TopEnd).padding(16.dp))
-        }
-    }
     if (isLiveTv) {
         LiveTvChannelsPanel(
             visible = showLiveTvChannelsPanel,
@@ -1057,6 +1116,16 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             },
         )
     }
+    LaunchedEffect(showSubtitleModal) {
+        if (!showSubtitleModal) subtitleSyncPanel = null
+    }
+    SubtitleSyncPanel(
+        panel = subtitleSyncPanel.takeIf { showSubtitleModal },
+        positionMs = displayedPositionMs,
+        userDelayMs = subtitleDelayMs,
+        onAction = { action -> applySubtitleSyncAction(action) },
+        onDismiss = { subtitleSyncPanel = null },
+    )
     StreamInfoOverlay(
         visible = showStreamInfo,
         addonName = activeProviderName,

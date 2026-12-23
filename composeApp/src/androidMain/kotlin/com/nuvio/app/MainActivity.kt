@@ -32,6 +32,7 @@ import com.nuvio.app.core.deeplink.handleAppUrl
 import com.nuvio.app.core.storage.PlatformLocalAccountDataCleaner
 import com.nuvio.app.core.sync.SyncClientIdentityStorage
 import com.nuvio.app.core.ui.AppSystemUiController
+import com.nuvio.app.features.ai.AiAssistantSettingsStorage
 import com.nuvio.app.features.addons.AddonHttpClientProvider
 import com.nuvio.app.features.addons.AddonStorage
 import com.nuvio.app.features.collection.CollectionMobileSettingsStorage
@@ -144,6 +145,7 @@ open class MainActivity : AppCompatActivity() {
         AudioSyncFallback.initialize(applicationContext)
         window.setBackgroundDrawableResource(R.color.nuvio_background)
         pipRemoteActionReceiver = PipRemoteActionReceiver.register(this)
+        AiAssistantSettingsStorage.initialize(applicationContext)
         SyncClientIdentityStorage.initialize(applicationContext)
         AddonHttpClientProvider.initialize(applicationContext)
         AddonStorage.initialize(applicationContext)
@@ -342,6 +344,12 @@ open class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        // File-picker results for backup import/export and the external
+        // audio M3U import: without this route the picker opens, the user
+        // chooses a file, and the result is silently dropped.
+        if (NuvioEnhancedBackupFileBridge.handleActivityResult(requestCode, resultCode, data)) {
+            return
+        }
         if (DownloadsExternalFolderPlatform.handleActivityResult(requestCode, resultCode, data)) {
             return
         }
@@ -349,6 +357,7 @@ open class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        NuvioEnhancedBackupFileBridge.unbindActivity(this)
         DownloadsExternalFolderPlatform.unbindActivity(this)
         EpisodeReleaseNotificationPlatform.unbindActivity(this)
         AppSystemUiController.unbind(this)

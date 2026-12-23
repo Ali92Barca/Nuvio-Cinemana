@@ -217,12 +217,24 @@ internal actual fun GeminiPhoneSetupPreference(isTablet: Boolean) {
     var quotaDraft by remember { mutableStateOf(preferences.limit.toString()) }
     var dailyUsed by remember { mutableStateOf(preferences.used()) }
     var clearPrompt by remember { mutableStateOf(false) }
+    var savedTranslations by remember { mutableStateOf<List<GeminiSavedTranslation>>(emptyList()) }
+    var deleteTranslationTarget by remember { mutableStateOf<GeminiSavedTranslation?>(null) }
+    var translationsRefresh by remember { mutableStateOf(0) }
+    LaunchedEffect(translationsRefresh) {
+        savedTranslations = withContext(Dispatchers.IO) {
+            loadGeminiSavedTranslations(context, ProfileRepository.activeProfileId)
+        }
+    }
     var manualPrompt by remember { mutableStateOf(false) }
     var manualDraft by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
     val aiSettings by AiAssistantSettingsRepository.uiState.collectAsState()
-    LaunchedEffect(Unit) { AiAssistantSettingsRepository.ensureLoaded() }
+    LaunchedEffect(Unit) {
+        // Heal a store that startup never initialized before reading/saving.
+        AiAssistantSettingsStorage.ensureInitialized(context)
+        AiAssistantSettingsRepository.ensureLoaded()
+    }
 
     fun saveKey(raw: String, onSaved: () -> Unit) {
         val key = tidyGeminiTranslationKey(raw)
@@ -231,12 +243,21 @@ internal actual fun GeminiPhoneSetupPreference(isTablet: Boolean) {
         saveMessage = null
         scope.launch {
             try {
-                if (AiAssistantSettingsStorage.persistGeminiTranslationKey(key)) {
-                    AiAssistantSettingsRepository.onProfileChanged()
-                    saveMessage = "تم حفظ مفتاح Gemini."
-                    onSaved()
-                } else {
-                    saveMessage = "تعذّر حفظ المفتاح. جرّب مرة ثانية."
+                when (AiAssistantSettingsStorage.persistGeminiTranslationKey(context, key)) {
+                    AiAssistantSettingsStorage.GeminiKeySaveResult.SAVED -> {
+                        AiAssistantSettingsRepository.onProfileChanged()
+                        saveMessage = "تم حفظ مفتاح Gemini."
+                        onSaved()
+                    }
+                    AiAssistantSettingsStorage.GeminiKeySaveResult.NOT_INITIALIZED ->
+                        saveMessage =
+                            "تعذّر حفظ المفتاح: مخزن الإعدادات غير مهيأ بعد. أعد فتح التطبيق وجرّب مرة ثانية."
+                    AiAssistantSettingsStorage.GeminiKeySaveResult.COMMIT_FAILED ->
+                        saveMessage =
+                            "تعذّر حفظ المفتاح: فشلت الكتابة في مخزن الإعدادات. جرّب مرة ثانية."
+                    AiAssistantSettingsStorage.GeminiKeySaveResult.VERIFY_FAILED ->
+                        saveMessage =
+                            "تعذّر حفظ المفتاح: لم يثبت الحفظ عند إعادة القراءة. جرّب مرة ثانية."
                 }
             } finally {
                 saving = false
@@ -259,6 +280,27 @@ internal actual fun GeminiPhoneSetupPreference(isTablet: Boolean) {
                 title = "حذف الترجمات المحفوظة", description = "يحذف ملفات SRT المولّدة لهذا البروفايل.",
                 isTablet = isTablet, onClick = { clearPrompt = true },
             )
+            if (savedTranslations.isEmpty()) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("ما أكو ترجمات Gemini محفوظة بعد.")
+                }
+            } else {
+                savedTranslations.forEach { saved ->
+                    SettingsNavigationRow(
+                        title = saved.title,
+                        description = if (saved.complete) {
+                            "مكتملة 100%"
+                        } else {
+                            "قيد الترجمة ${saved.percent}%"
+                        },
+                        isTablet = isTablet,
+                        onClick = { deleteTranslationTarget = saved },
+                    )
+                }
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text("اضغط أي ترجمة لحذفها.")
+                }
+            }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 saveMessage?.let { Text(it) }
                 Text("طلبات الترجمة اليوم: $dailyUsed / ${preferences.limit}")
@@ -352,11 +394,39 @@ internal actual fun GeminiPhoneSetupPreference(isTablet: Boolean) {
                 scope.launch(Dispatchers.IO) {
                     File(context.filesDir, "gemini-subtitles/$profileId").listFiles()
                         .orEmpty().filter { it.isFile && (it.extension == "srt" || it.name.endsWith(".srt.progress.json")) }.forEach { it.delete() }
+                    translationsRefresh++
                 }
             }) { Text("حذف") }
         },
         dismissButton = { TextButton(onClick = { clearPrompt = false }) { Text("إلغاء") } },
     )
+    deleteTranslationTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTranslationTarget = null },
+            containerColor = tokens.surfaceDialog,
+            titleContentColor = tokens.textPrimary,
+            textContentColor = tokens.textPrimary,
+            title = { Text("حذف هذه الترجمة؟") },
+            text = {
+                Text(
+                    target.title + " — " +
+                        if (target.complete) "مكتملة 100%" else "قيد الترجمة ${target.percent}%",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTranslationTarget = null
+                    scope.launch(Dispatchers.IO) {
+                        target.files.forEach { it.delete() }
+                        translationsRefresh++
+                    }
+                }) { Text("حذف") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTranslationTarget = null }) { Text("إلغاء") }
+            },
+        )
+    }
     var open by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
     SettingsNavigationRow(
@@ -393,3 +463,57 @@ private fun tidyGeminiTranslationKey(value: String): String =
 
 private fun validGeminiTranslationKey(value: String): Boolean =
     value.length in 1..512 && value.all { it.code in 33..126 }
+
+private data class GeminiSavedTranslation(
+    val title: String,
+    val complete: Boolean,
+    val percent: Int,
+    val files: List<File>,
+    val modifiedAt: Long,
+)
+
+/** Saved Gemini translations for the profile, with completion state. */
+private fun loadGeminiSavedTranslations(
+    context: android.content.Context,
+    profileId: Int,
+): List<GeminiSavedTranslation> {
+    val dir = File(context.filesDir, "gemini-subtitles/$profileId")
+    val progressFiles = dir.listFiles().orEmpty()
+        .filter { it.isFile && it.name.endsWith(".srt.progress.json") }
+    val fromProgress = progressFiles.mapNotNull { progress ->
+        runCatching {
+            val data = org.json.JSONObject(progress.readText())
+            val complete = data.optBoolean("complete")
+            val lines = data.optJSONArray("lines")?.length() ?: 0
+            val total = data.optJSONArray("cues")?.length()?.takeIf { it > 0 } ?: lines
+            val percent = when {
+                complete -> 100
+                total > 0 -> (lines * 100 / total).coerceIn(0, 99)
+                else -> 0
+            }
+            val srt = File(progress.path.removeSuffix(".progress.json"))
+            val display = data.optString("display").ifBlank { "ترجمة Gemini" }
+            val language = data.optString("language")
+            GeminiSavedTranslation(
+                title = listOf(display, language).filter(String::isNotBlank).joinToString(" · "),
+                complete = complete,
+                percent = percent,
+                files = listOf(progress, srt),
+                modifiedAt = progress.lastModified(),
+            )
+        }.getOrNull()
+    }
+    val covered = fromProgress.flatMap { it.files }.map { it.name }.toSet()
+    val orphans = dir.listFiles().orEmpty()
+        .filter { it.isFile && it.extension == "srt" && it.name !in covered }
+        .map { srt ->
+            GeminiSavedTranslation(
+                title = "ترجمة Gemini محفوظة",
+                complete = true,
+                percent = 100,
+                files = listOf(srt),
+                modifiedAt = srt.lastModified(),
+            )
+        }
+    return (fromProgress + orphans).sortedByDescending { it.modifiedAt }
+}

@@ -44,11 +44,7 @@ import nuvio.composeapp.generated.resources.compose_action_pause
 import nuvio.composeapp.generated.resources.details_actions_menu_label
 import nuvio.composeapp.generated.resources.downloads_downloading_count
 import nuvio.composeapp.generated.resources.downloads_episodes
-import nuvio.composeapp.generated.resources.downloads_speed
-import nuvio.composeapp.generated.resources.downloads_status_downloading
 import nuvio.composeapp.generated.resources.downloads_status_failed
-import nuvio.composeapp.generated.resources.downloads_status_paused
-import nuvio.composeapp.generated.resources.downloads_status_waiting
 import nuvio.composeapp.generated.resources.downloads_torrent_waiting
 import nuvio.composeapp.generated.resources.episodes_cd_watched
 import nuvio.composeapp.generated.resources.home_continue_watching_watched
@@ -66,6 +62,7 @@ internal fun ActiveDownloadRow(
     inShowPage: Boolean,
     onToggle: () -> Unit,
     onOpenActions: () -> Unit,
+    queuePosition: Int? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val progress by animateFloatAsState(targetValue = item.progressFraction, label = "downloadProgress")
@@ -86,7 +83,7 @@ internal fun ActiveDownloadRow(
                     color = tokens.colors.danger,
                 )
             } else {
-                StatusText(text = activeStatusText(item, speedBytesPerSecond))
+                StatusText(text = activeStatusText(item, speedBytesPerSecond, queuePosition))
                 if (item.torrentSource != null && item.status == DownloadStatus.Downloading) {
                     StatusText(
                         text = if (item.id in queuedTorrents) {
@@ -230,7 +227,7 @@ private fun DownloadRow(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = tokens.colors.textPrimary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
@@ -339,7 +336,7 @@ private fun StatusText(
         text = text,
         style = MaterialTheme.nuvioTypeScale.bodySm,
         color = color,
-        maxLines = 1,
+        maxLines = 3,
         overflow = TextOverflow.Ellipsis,
     )
 }
@@ -353,34 +350,50 @@ private fun torrentStatusText(stats: P2pDownloadStreamStats?): String =
     }
 
 @Composable
-private fun activeStatusText(item: DownloadItem, speedBytesPerSecond: Long?): String {
+private fun activeStatusText(
+    item: DownloadItem,
+    speedBytesPerSecond: Long?,
+    queuePosition: Int? = null,
+): String {
     val total = item.totalBytes?.takeIf { it > 0L }
-    val transferred = if (total != null) {
-        "${formatBytes(item.downloadedBytes)} / ${formatBytes(total)}"
-    } else {
-        formatBytes(item.downloadedBytes)
-    }
+        ?: item.expectedBytes?.takeIf { it > 0L }
+    val transferred = ltrIsolate(
+        if (total != null) {
+            "${formatBytes(item.downloadedBytes)} / ${formatBytes(total)}"
+        } else {
+            formatBytes(item.downloadedBytes)
+        },
+    )
     if (item.status == DownloadStatus.Paused) {
-        return stringResource(Res.string.downloads_status_paused, transferred)
+        return "متوقف مؤقتاً • $transferred"
     }
     if (item.status == DownloadStatus.Waiting) {
-        return stringResource(Res.string.downloads_status_waiting)
+        val position = queuePosition?.let { " • رقمك في القائمة $it" } ?: ""
+        return "في قائمة الانتظار$position • يبدأ تلقائياً بعد الحلقة الحالية"
     }
-    val percent = "${(item.progressFraction * 100f).toInt()}%"
+    // Visible resolving/connecting state instead of a silent 0 B.
+    val phase = when (item.transferPhase) {
+        DownloadTransferPhase.Resolving -> "جاري تجهيز المصدر…"
+        DownloadTransferPhase.Connecting ->
+            if (item.downloadedBytes <= 0L) "جاري الاتصال بالمصدر…" else "جاري الاتصال…"
+        DownloadTransferPhase.Retrying -> "إعادة محاولة الاتصال…"
+        DownloadTransferPhase.Stalled -> "توقف المصدر؛ جاري تجربة مصدر بديل…"
+        else -> "جاري التحميل"
+    }
+    val percent = if (total != null) {
+        ltrIsolate("${(item.downloadedBytes * 100L / total).coerceIn(0L, 100L)}%")
+    } else {
+        null
+    }
     val speed = speedBytesPerSecond?.takeIf { it > 0L }
-    if (speed == null) {
-        return if (total != null) {
-            listOf(percent, transferred).joinToString(DownloadTextSeparator)
-        } else {
-            stringResource(Res.string.downloads_status_downloading, transferred)
-        }
+    val speedText = speed?.let { ltrIsolate("${formatBytes(it)}/ث") }
+    val etaText = if (speed != null && total != null && total > item.downloadedBytes) {
+        "المتبقي ${ltrIsolate(formatTimeLeft((total - item.downloadedBytes) * 1_000L / speed))}"
+    } else {
+        null
     }
-    val speedText = stringResource(Res.string.downloads_speed, formatBytes(speed))
-    if (total == null) {
-        return listOf(transferred, speedText).joinToString(DownloadTextSeparator)
-    }
-    val timeLeft = formatTimeLeft((total - item.downloadedBytes).coerceAtLeast(0L) * 1_000L / speed)
-    return listOf(percent, speedText, timeLeft).joinToString(DownloadTextSeparator)
+    return listOfNotNull(phase, percent, transferred, speedText, etaText)
+        .joinToString(DownloadTextSeparator)
 }
 
 @Composable

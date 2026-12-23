@@ -82,6 +82,7 @@ internal fun SubtitleModal(
     subtitleAutoSyncState: SubtitleAutoSyncUiState,
     onBuiltInTrackSelected: (Int) -> Unit,
     onAddonSubtitleSelected: (AddonSubtitle) -> Unit,
+    onAddonSubtitleLongPress: (AddonSubtitle) -> Unit,
     onStyleChanged: (SubtitleStyleState) -> Unit,
     onSubtitleDelayChanged: (Int) -> Unit,
     onSubtitleDelayReset: () -> Unit,
@@ -106,6 +107,7 @@ internal fun SubtitleModal(
             subtitleAutoSyncState = subtitleAutoSyncState,
             onBuiltInTrackSelected = onBuiltInTrackSelected,
             onAddonSubtitleSelected = onAddonSubtitleSelected,
+            onAddonSubtitleLongPress = onAddonSubtitleLongPress,
             onStyleChanged = onStyleChanged,
             onSubtitleDelayChanged = onSubtitleDelayChanged,
             onSubtitleDelayReset = onSubtitleDelayReset,
@@ -298,6 +300,9 @@ internal fun SubtitleModal(
                                         SubtitleOptionRow(
                                             option = option,
                                             selected = option.id == selectedOptionId,
+                                            onLongClick = (option as? SubtitleSelectionOption.Addon)
+                                                ?.takeIf { option.id == selectedOptionId }
+                                                ?.let { addon -> { onAddonSubtitleLongPress(addon.subtitle) } },
                                             onClick = {
                                                 pendingOptionId = option.id
                                                 when (option) {
@@ -439,6 +444,7 @@ private fun SubtitleOptionRow(
     option: SubtitleSelectionOption,
     selected: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val sourceLabel: String
@@ -484,7 +490,14 @@ private fun SubtitleOptionRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) tokens.colors.accent else Color.Transparent)
-            .geminiSubtitlePress(option.id, title, onClick, translate)
+            .then(
+                // Long-press: the beta.10 subtitle-sync panel wins on the
+                // selected add-on row (onLongClick is only set there);
+                // Gemini translate keeps long-press on every other
+                // translatable row, so both stay reachable.
+                Modifier.geminiSubtitlePress(option.id, title, onClick, translate, onSync = onLongClick)
+                    .flingStopClick(onClick),
+            )
             .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -642,6 +655,7 @@ private fun EnhancedSubtitleSelectorModal(
     subtitleAutoSyncState: SubtitleAutoSyncUiState,
     onBuiltInTrackSelected: (Int) -> Unit,
     onAddonSubtitleSelected: (AddonSubtitle) -> Unit,
+    onAddonSubtitleLongPress: (AddonSubtitle) -> Unit,
     onStyleChanged: (SubtitleStyleState) -> Unit,
     onSubtitleDelayChanged: (Int) -> Unit,
     onSubtitleDelayReset: () -> Unit,
@@ -756,6 +770,15 @@ private fun EnhancedSubtitleSelectorModal(
                                     ).joinToString(" "),
                                     selected = addon.selectionKey == selectedAddonSubtitleId,
                                     onClick = { onAddonSubtitleSelected(addon) },
+                                    onLongClick = if (addon.selectionKey == selectedAddonSubtitleId) {
+                                        { onAddonSubtitleLongPress(addon) }
+                                    } else {
+                                        null
+                                    },
+                                    translateKey = addon.selectionKey,
+                                    onTranslate = LocalGeminiSubtitleRequest.current
+                                        ?.takeIf { addon.isGeminiTextSource() }
+                                        ?.let { request -> { request(addon) } },
                                 )
                             }
                             if (isLoadingAddonSubtitles) {
@@ -785,7 +808,14 @@ private fun EnhancedSubtitleSelectorModal(
 }
 
 @Composable
-private fun EnhancedSubtitleRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun EnhancedSubtitleRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    translateKey: Any? = null,
+    onTranslate: (() -> Unit)? = null,
+) {
     val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -795,7 +825,15 @@ private fun EnhancedSubtitleRow(label: String, selected: Boolean, onClick: () ->
                 if (selected) colorScheme.primaryContainer
                 else colorScheme.surfaceVariant.copy(alpha = 0.6f),
             )
-            .clickable(onClick = onClick)
+            .then(
+                if (onTranslate != null || onLongClick != null) {
+                    Modifier.geminiSubtitlePress(
+                        translateKey ?: label, label, onClick, onTranslate, onSync = onLongClick,
+                    )
+                } else {
+                    Modifier.clickableIncludingFlingStop(onClick = onClick, onLongClick = null)
+                },
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

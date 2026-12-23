@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -39,23 +40,14 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioPrimaryButton
+import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.normalizeSubtitleProviderAddonId
+import com.nuvio.app.features.streams.StreamBadgePlacement
+import com.nuvio.app.features.streams.StreamCard
+import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.action_cancel
-import nuvio.composeapp.generated.resources.action_done
-import nuvio.composeapp.generated.resources.downloads_awaiting_source
-import nuvio.composeapp.generated.resources.downloads_batch_summary
-import nuvio.composeapp.generated.resources.downloads_choose_source
-import nuvio.composeapp.generated.resources.downloads_continue_searching
-import nuvio.composeapp.generated.resources.downloads_finding_sources
-import nuvio.composeapp.generated.resources.downloads_no_compatible_sources
-import nuvio.composeapp.generated.resources.downloads_pending_choice_message
-import nuvio.composeapp.generated.resources.downloads_pending_choice_title
-import nuvio.composeapp.generated.resources.downloads_pending_provider_quality
-import nuvio.composeapp.generated.resources.streams_download_file
-import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +62,16 @@ fun PendingSourceChoiceSheet(
     var isLoadingOptions by remember(group.parentMetaId) { mutableStateOf(true) }
     var isSubmitting by remember(group.parentMetaId) { mutableStateOf(false) }
     var isComplete by remember(group.parentMetaId) { mutableStateOf(false) }
+    var showSubtitleStep by remember(group.parentMetaId) { mutableStateOf(false) }
+    var subtitleChoice by remember(group.parentMetaId) {
+        mutableStateOf(
+            group.searches.firstOrNull()?.subtitleChoice ?: BatchSubtitleChoice.NONE,
+        )
+    }
+    val playerSettings by remember {
+        PlayerSettingsRepository.ensureLoaded()
+        PlayerSettingsRepository.uiState
+    }.collectAsState()
     var result by remember(group.parentMetaId) { mutableStateOf<BatchDownloadResult?>(null) }
 
     val firstSearch = group.searches.firstOrNull()
@@ -89,24 +91,10 @@ fun PendingSourceChoiceSheet(
     LaunchedEffect(group.parentMetaId) {
         val first = firstSearch ?: return@LaunchedEffect
         try {
-            val firstOptions = DownloadSourceResolver.options(group.contentType, target(first))
-            val compatibleSourceKeys = coroutineScope {
-                group.searches.drop(1).map { search ->
-                    async {
-                        DownloadSourceResolver.options(group.contentType, target(search))
-                            .mapTo(mutableSetOf()) { option -> option.providerAddonId to option.qualityKey }
-                    }
-                }.fold(
-                    firstOptions.mapTo(mutableSetOf()) { option -> option.providerAddonId to option.qualityKey },
-                ) { availableForAll, deferred ->
-                    availableForAll.apply { retainAll(deferred.await()) }
-                }
-            }
-            // The selected first-episode stream is reused for that episode. Keep only
-            // provider/quality pairs that are available for every waiting episode.
-            options = firstOptions.filter { option ->
-                (option.providerAddonId to option.qualityKey) in compatibleSourceKeys
-            }
+            // Full options of the first waiting episode; the chosen
+            // provider+quality is then applied per episode with fallback to
+            // the next matching source, so it need not exist for every one.
+            options = DownloadSourceResolver.options(group.contentType, target(first))
         } finally {
             isLoadingOptions = false
         }
@@ -125,6 +113,70 @@ fun PendingSourceChoiceSheet(
             return@NuvioModalBottomSheet
         }
 
+        if (showSubtitleStep) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                val first = firstSearch
+                if (first != null) {
+                    BatchSubtitleChoiceContent(
+                        type = group.contentType,
+                        videoId = first.videoId,
+                        primaryLanguage = playerSettings.preferredSubtitleLanguage,
+                        secondaryLanguage = playerSettings.secondaryPreferredSubtitleLanguage,
+                        sourceProviderName = selectedOption?.providerName,
+                        sourceMatchedAvailable = normalizeSubtitleProviderAddonId(
+                            selectedOption?.providerAddonId,
+                        ) in setOf("org.nuvio.cinemana.builtin", "org.nuvio.cee") ||
+                            selectedOption?.stream?.externalSubtitles?.isNotEmpty() == true,
+                        selectedChoice = subtitleChoice,
+                        onChoiceSelected = { subtitleChoice = it },
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PendingSecondaryButton(
+                        text = "رجوع",
+                        modifier = Modifier.weight(0.8f),
+                        enabled = !isSubmitting,
+                        onClick = { showSubtitleStep = false },
+                    )
+                    NuvioPrimaryButton(
+                        text = "بدء التحميل",
+                        modifier = Modifier.weight(1.2f),
+                        enabled = selectedOption != null && !isSubmitting,
+                        onClick = {
+                            val option = selectedOption ?: return@NuvioPrimaryButton
+                            isSubmitting = true
+                            scope.launch {
+                                try {
+                                    result = EpisodeDownloadCoordinator.enqueue(
+                                        contentType = group.contentType,
+                                        parentMetaId = group.parentMetaId,
+                                        parentMetaType = group.parentMetaType,
+                                        title = group.title,
+                                        logo = group.logo,
+                                        poster = group.poster,
+                                        background = group.background,
+                                        targets = group.searches.map(::target),
+                                        selectedOption = option,
+                                        removeResolvedPending = true,
+                                        subtitleChoice = subtitleChoice,
+                                    )
+                                    isComplete = true
+                                } finally {
+                                    isSubmitting = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            return@NuvioModalBottomSheet
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
@@ -133,12 +185,12 @@ fun PendingSourceChoiceSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = stringResource(Res.string.downloads_pending_choice_title),
+                    text = "اختيار مصدر للحلقات المنتظرة",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = stringResource(Res.string.downloads_pending_choice_message, group.searches.size),
+                    text = "${group.searches.size} حلقة بانتظار مصدر. اختر المصدر والجودة مرة واحدة ويُطبَّق على كل حلقة بالترتيب مع مصدر بديل عند الحاجة.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -153,8 +205,6 @@ fun PendingSourceChoiceSheet(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -164,7 +214,7 @@ fun PendingSourceChoiceSheet(
 
                 item(key = "pending-source-label") {
                     Text(
-                        text = stringResource(Res.string.downloads_choose_source),
+                        text = "اختيار المصدر والجودة",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold,
@@ -181,7 +231,7 @@ fun PendingSourceChoiceSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = stringResource(Res.string.downloads_finding_sources),
+                                text = "جاري البحث عن المصادر…",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -195,16 +245,16 @@ fun PendingSourceChoiceSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = stringResource(Res.string.downloads_no_compatible_sources),
+                                text = "ما لكينا مصادر متوافقة.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 } else {
-                    items(
+                    itemsIndexed(
                         items = options,
-                        key = { option -> "${option.providerAddonId}:${option.qualityKey}:${option.stream.streamLabel}" },
-                    ) { option ->
+                        key = { index, option -> "$index-${option.batchSourceKey()}" },
+                    ) { _, option ->
                         PendingSourceOptionCard(
                             option = option,
                             selected = option == selectedOption,
@@ -221,7 +271,7 @@ fun PendingSourceChoiceSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 PendingSecondaryButton(
-                    text = stringResource(Res.string.downloads_continue_searching),
+                    text = "متابعة البحث",
                     modifier = Modifier.weight(0.9f),
                     enabled = !isSubmitting,
                     onClick = {
@@ -241,37 +291,15 @@ fun PendingSourceChoiceSheet(
                     },
                 )
                 NuvioPrimaryButton(
-                    text = stringResource(Res.string.streams_download_file),
+                    text = "متابعة للترجمة",
                     modifier = Modifier.weight(1.1f),
                     enabled = selectedOption != null && !isSubmitting,
-                    onClick = {
-                        val option = selectedOption ?: return@NuvioPrimaryButton
-                        isSubmitting = true
-                        scope.launch {
-                            try {
-                                result = EpisodeDownloadCoordinator.enqueue(
-                                    contentType = group.contentType,
-                                    parentMetaId = group.parentMetaId,
-                                    parentMetaType = group.parentMetaType,
-                                    title = group.title,
-                                    logo = group.logo,
-                                    poster = group.poster,
-                                    background = group.background,
-                                    targets = group.searches.map(::target),
-                                    selectedOption = option,
-                                    removeResolvedPending = true,
-                                )
-                                isComplete = true
-                            } finally {
-                                isSubmitting = false
-                            }
-                        }
-                    },
+                    onClick = { showSubtitleStep = true },
                 )
             }
 
             PendingSecondaryButton(
-                text = stringResource(Res.string.action_cancel),
+                text = "إلغاء",
                 enabled = !isSubmitting,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
                 onClick = onDismiss,
@@ -304,18 +332,15 @@ private fun PendingEpisodeRow(search: PendingEpisodeDownload) {
                         .ifBlank { search.episodeTitle ?: search.title },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(
-                        Res.string.downloads_pending_provider_quality,
-                        search.providerName,
-                        search.qualityKey,
-                    ),
+                    text = "${search.providerName} • ${search.qualityKey}" +
+                        (search.lastError?.let { "\n$it" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -342,38 +367,59 @@ private fun PendingSourceOptionCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .padding(horizontal = 20.dp),
         shape = RoundedCornerShape(16.dp),
         color = color,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Download,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+            // Same full-description card as the source list, no truncation.
+            StreamCard(
+                stream = option.stream,
+                enabled = true,
+                appendInstantServiceToDefaultName = false,
+                showFileSizeBadges = true,
+                showAddonLogo = true,
+                badgePlacement = StreamBadgePlacement.BOTTOM,
+                onClick = onClick,
+                outlined = selected,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(option.providerName, fontWeight = FontWeight.SemiBold)
-                Text(
-                    option.qualityLabel,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${option.providerName} • ${option.qualityLabel}",
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "محدد",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                if (streamHasArabicSubtitle(option.stream)) {
+                    Text(
+                        text = "توجد ترجمة عربية مع هذا المصدر",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                downloadSourceDetailLines(option).forEach { line ->
+                    Text(
+                        text = line,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }
@@ -391,29 +437,22 @@ private fun PendingChoiceComplete(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = stringResource(Res.string.downloads_pending_choice_title),
+            text = "انضافت لقائمة التحميل",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
         )
         result?.let { summary ->
             Text(
-                text = stringResource(
-                    Res.string.downloads_batch_summary,
-                    summary.started,
-                    summary.replaced,
-                    summary.awaitingSource,
-                ),
+                text = "${summary.queued + summary.started + summary.replaced} في القائمة • حلقة واحدة في كل مرة بالترتيب" +
+                    if (summary.skippedDownloaded > 0) {
+                        " • تخطّينا ${summary.skippedDownloaded} محمّلة سابقاً"
+                    } else {
+                        ""
+                    },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (summary.awaitingSource > 0) {
-                Text(
-                    text = stringResource(Res.string.downloads_awaiting_source),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
         }
-        NuvioPrimaryButton(text = stringResource(Res.string.action_done), onClick = onDone)
+        NuvioPrimaryButton(text = "تم", onClick = onDone)
     }
 }
 

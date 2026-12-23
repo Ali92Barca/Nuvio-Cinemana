@@ -3135,4 +3135,5 @@
     <string name="live_tv_pin_hint">رمز PIN</string>
     <string name="nuvio_live_edit_catalogs">تحرير الكتالوجات</string>
     <string name="nuvio_live_edit_catalogs_hint">اضغط مطولاً واسحب للترتيب. التغييرات تُطبق فوراً.</string>
+    <string name="anime_auth_missing_secret">ربط AniList يحتاج مفتاح ANILIST_CLIENT_SECRET بالإعدادات المحلية (local.properties) — ضيفه بيدك وارجع جرّب.</string>
 </resources>
